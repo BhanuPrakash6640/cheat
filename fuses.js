@@ -11,7 +11,8 @@ exports.default = async function (context) {
     [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false, // NODE_OPTIONS can't inject code
     [FuseV1Options.EnableNodeCliInspectArguments]: false,       // --inspect debugger flags are ignored
     [FuseV1Options.OnlyLoadAppFromAsar]: true,                  // only runs code from app.asar, not a swapped-in folder
-    [FuseV1Options.EnableEmbeddedAsarIntegrityValidation]: true, // refuses to start if app.asar was modified
+    // EnableEmbeddedAsarIntegrityValidation left OFF: when built on Linux, the integrity record is stored as
+    // "resources/app.asar" but Windows looks for "resources\\app.asar" and refuses to start. Enable it when building on Windows.
     [FuseV1Options.EnableCookieEncryption]: true,               // cookies encrypted at rest
     [FuseV1Options.GrantFileProtocolExtraPrivileges]: false     // file:// pages get no extra powers
   });
