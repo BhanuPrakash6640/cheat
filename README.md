@@ -72,7 +72,8 @@ screenshot (full res PNG)
 
 - **Model sizing:** a 4B model at 4-bit fits in 4GB of VRAM with a 4K context, so the whole model runs on the GPU.
 - **Warm start:** OCR and the model load in the background when the app starts, so the first `Ctrl+H` doesn't wait.
-- **Speed:** CUDA is tried first (Vulkan/CPU as fallbacks), OCR runs on at most 1920px, answers are capped at 350 tokens. Timing (first token, tokens/s) and the GPU used are logged to `app-log.txt`.
+- **GPU pinning:** on laptops with Intel + NVIDIA graphics, Vulkan split the model across both GPUs, so the slow iGPU held everything back. The app detects the dedicated GPU, sets llama.cpp's `GGML_VK_VISIBLE_DEVICES`, restarts once, and remembers the choice (`%APPDATA%\\mini-overlay\\gpu.json`).
+- **Speed:** CUDA is tried first (Vulkan/CPU as fallbacks; a failed CUDA check is remembered), OCR runs on at most 1920px, answers are capped at 350 tokens. Timing (first token, tokens/s) and the GPU used are logged to `app-log.txt`.
 - **Setup:** double-click `download-model.bat` once (resumable download, size-checked). The model is stored in `%APPDATA%\mini-overlay\models`, outside the repo.
 - **Limitation:** the app reads **text** on screen, so images and diagrams with no text aren't understood.
 - **DSA fine-tune:** LoRA-tuned on ~2.5k DSA problems to answer in Java as approach → complexity → code, evaluated before vs after on held-out problems. See [`training/`](training/README.md).

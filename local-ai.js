@@ -61,25 +61,54 @@ async function loadModel(userDataDir, cfg = {}) {
   if (loadingPromise) return loadingPromise;
   loadingPromise = (async () => {
     const t0 = Date.now();
+    // ---- GPU selection, remembered in %APPDATA%\mini-overlay\gpu.json ----
+    // Laptops have 2 GPUs (Intel iGPU + NVIDIA). Vulkan used BOTH and split the model onto the slow
+    // Intel one. llama.cpp reads GGML_VK_VISIBLE_DEVICES at startup, so we pin it to the NVIDIA card.
+    const gpuFile = path.join(userDataDir, 'gpu.json');
+    let gpuCfg = {};
+    try { gpuCfg = JSON.parse(fs.readFileSync(gpuFile, 'utf-8')); } catch {}
+    const saveGpu = () => { try { fs.writeFileSync(gpuFile, JSON.stringify(gpuCfg, null, 2)); } catch {} };
+    if (gpuCfg.vkDevice !== undefined && !process.env.GGML_VK_VISIBLE_DEVICES) {
+      process.env.GGML_VK_VISIBLE_DEVICES = String(gpuCfg.vkDevice);
+    }
+
     const { getLlama, LlamaChatSession } = await import('node-llama-cpp'); // ESM-only package
-    // SPEED: force CUDA (NVIDIA) first. "auto" picked Vulkan, which can land on the slow Intel iGPU.
     // build: 'never' = only use prebuilt binaries, never try to compile llama.cpp on the user's PC.
     let llama;
-    const order = cfg.localGpu ? [cfg.localGpu] : ['cuda', 'vulkan', false];
+    const order = cfg.localGpu ? [cfg.localGpu] : (gpuCfg.cudaWorks === false ? ['vulkan', false] : ['cuda', 'vulkan', false]);
     for (const gpu of order) {
       try {
         llama = await getLlama({ gpu, build: 'never' });
+        if (gpu === 'cuda') gpuCfg.cudaWorks = true;
         break;
       } catch (e) {
         log(`GPU backend "${gpu}" unavailable: ${e.message}`);
+        if (gpu === 'cuda') { gpuCfg.cudaWorks = false; saveGpu(); } // don't waste time on it next start
       }
     }
     if (!llama) throw new Error('No working llama.cpp backend (CUDA/Vulkan/CPU) found');
+
+    let names = [];
     try {
-      const names = await llama.getGpuDeviceNames();
+      names = await llama.getGpuDeviceNames();
       const v = await llama.getVramState();
       log(`backend: ${llama.gpu || 'cpu'} | devices: ${names.join(', ') || 'none'} | VRAM free ${(v.free / 1e9).toFixed(1)}GB of ${(v.total / 1e9).toFixed(1)}GB`);
     } catch {}
+
+    // Vulkan sees several GPUs incl. a dedicated NVIDIA/AMD one -> pin to it and restart once
+    if (llama.gpu === 'vulkan' && names.length > 1 && process.env.GGML_VK_VISIBLE_DEVICES === undefined) {
+      const idx = names.findIndex(n => /nvidia|geforce|rtx|gtx|radeon rx/i.test(n));
+      if (idx >= 0) {
+        gpuCfg.vkDevice = idx; saveGpu();
+        log(`pinning Vulkan to "${names[idx]}" (device ${idx}) - restarting once`);
+        const err = new Error('RESTART_FOR_GPU'); err.restart = true; throw err;
+      }
+    }
+    if (llama.gpu === 'vulkan' && gpuCfg.vkDevice !== undefined && names.length && !names.some(n => /nvidia|geforce|rtx|gtx|radeon rx/i.test(n))) {
+      // wrong index guessed -> forget it so the next start detects again
+      log(`device ${gpuCfg.vkDevice} is not the dedicated GPU (${names.join(', ')}) - resetting GPU choice`);
+      delete gpuCfg.vkDevice; saveGpu();
+    }
     const model = await llama.loadModel({
       modelPath: modelPath(userDataDir, cfg),
       gpuLayers: 'auto'                                            // as many layers as fit in VRAM
@@ -99,10 +128,13 @@ async function loadModel(userDataDir, cfg = {}) {
 }
 
 // Start loading in the background so the first Ctrl+H is fast
-function preload(baseDir, userDataDir, cfg) {
+function preload(baseDir, userDataDir, cfg, onRestartNeeded = () => {}) {
   if (!isModelInstalled(userDataDir, cfg)) return;
   getOcrWorker(baseDir).catch(e => log('OCR preload failed: ' + e.message));
-  loadModel(userDataDir, cfg).catch(e => log('model preload failed: ' + e.message));
+  loadModel(userDataDir, cfg).catch(e => {
+    if (e.restart) return onRestartNeeded();
+    log('model preload failed: ' + e.message);
+  });
 }
 
 // ---------- 3) Full offline pipeline ----------

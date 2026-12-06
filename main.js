@@ -189,7 +189,12 @@ if (!app.requestSingleInstanceLock()) {
     createWindow();
     registerShortcuts();
     createTray();
-    localAI.preload(__dirname, app.getPath('userData'), loadConfig()); // warm up offline AI in background
+    localAI.preload(__dirname, app.getPath('userData'), loadConfig(), () => {
+      // GPU choice was just saved -> restart once so llama.cpp starts on the NVIDIA GPU only
+      logLine('restarting to apply GPU choice');
+      app.relaunch();
+      app.exit(0);
+    }); // warm up offline AI in background
   });
 }
 
