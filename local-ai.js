@@ -3,7 +3,8 @@
 const path = require('path');
 const fs = require('fs');
 
-const MODEL_FILE = 'Qwen3.5-4B-Q4_K_M.gguf';
+const MODEL_FILE = 'Qwen3.5-4B-Q4_K_M.gguf';                       // base model (download-model.bat)
+const FINETUNED_FILE = 'mini-overlay-dsa-java-Q4_K_M.gguf';         // your DSA fine-tune (training/), used if present
 
 let ocrWorker = null;      // tesseract worker, created once and reused
 let llm = null;            // { llama, model, context, session }
@@ -14,7 +15,14 @@ function setLogger(fn) { log = fn; }
 
 // Where the model lives: %APPDATA%\mini-overlay\models\  (or a custom path from config)
 function modelPath(userDataDir, cfg = {}) {
-  return cfg.localModelPath || path.join(userDataDir, 'models', MODEL_FILE);
+  if (cfg.localModelPath) return cfg.localModelPath;
+  const tuned = path.join(userDataDir, 'models', FINETUNED_FILE);
+  if (fs.existsSync(tuned)) return tuned;
+  return path.join(userDataDir, 'models', MODEL_FILE);
+}
+
+function modelName(userDataDir, cfg) {
+  return path.basename(modelPath(userDataDir, cfg)) === FINETUNED_FILE ? 'Qwen3.5-4B DSA fine-tune' : 'Qwen3.5-4B';
 }
 
 function isModelInstalled(userDataDir, cfg) {
@@ -79,12 +87,11 @@ async function loadModel(userDataDir, cfg = {}) {
     const context = await model.createContext({ contextSize: { max: cfg.localContextSize || 4096 } });
     const session = new LlamaChatSession({
       contextSequence: context.getSequence(),
-      systemPrompt:
-        'You are a concise on-screen assistant. You receive text read from the user\'s screen by OCR ' +
-        '(it may contain small OCR mistakes). Answer the question or solve the problem shown. ' +
-        'For coding problems: give the approach in 1-2 lines, then clean code. Keep answers short.'
+      // MUST match SYSTEM_PROMPT in training/build_dataset.py (the fine-tuned model was trained on it)
+      systemPrompt: "You are a DSA interview assistant. You receive text read from the user's screen by OCR (it may contain small OCR mistakes). Solve the problem shown in Java. Answer in this format: the approach in 1-3 short sentences, then time and space complexity, then clean Java code. Keep it short."
     });
     llm = { llama, model, context, session };
+    log(`model file: ${path.basename(modelPath(userDataDir, cfg))}`);
     log(`local model loaded in ${Date.now() - t0}ms (gpu: ${llama.gpu || 'cpu'}, layers on GPU: ${model.gpuLayers})`);
     return llm;
   })();
@@ -134,4 +141,4 @@ async function shutdown() {
   try { if (llm) await llm.model.dispose(); } catch {}
 }
 
-module.exports = { askLocal, preload, isModelInstalled, modelPath, setLogger, shutdown, MODEL_FILE, ocr };
+module.exports = { askLocal, preload, isModelInstalled, modelPath, modelName, setLogger, shutdown, MODEL_FILE, ocr };

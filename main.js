@@ -93,7 +93,7 @@ async function captureScreen() {
 // ---- The "brain": 100% offline - OCR + local LLM (see local-ai.js). No internet, no API key. ----
 async function askAI(shot, onChunk, onNote = () => {}) {
   const cfg = loadConfig();
-  const prompt = cfg.prompt || 'Briefly describe what is on this screen and help with any question or problem visible. Keep it short.';
+  const prompt = cfg.prompt || 'Solve this problem in Java: approach, complexity, then code.'; // must match APP_PROMPT in training/build_dataset.py
   return localAI.askLocal({
     baseDir: __dirname,
     userDataDir: app.getPath('userData'),
@@ -169,7 +169,8 @@ ipcMain.handle('get-info', (event) => {
   return {
     platform: process.platform,
     electron: process.versions.electron,
-    offline: localAI.isModelInstalled(app.getPath('userData'), loadConfig())
+    offline: localAI.isModelInstalled(app.getPath('userData'), loadConfig()),
+    modelName: localAI.modelName(app.getPath('userData'), loadConfig())
   };
 });
 

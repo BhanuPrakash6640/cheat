@@ -5,7 +5,7 @@ let firstMs = 0;
 
 window.overlay.getInfo().then(i => {
   document.getElementById('info').textContent =
-    `AI: ${i.offline ? 'offline Qwen3.5-4B' : 'model not installed - double-click download-model'}`;
+    `AI: ${i.offline ? 'offline ' + i.modelName : 'model not installed - double-click download-model'}`;
 });
 
 window.overlay.onScreenshot(dataUrl => {

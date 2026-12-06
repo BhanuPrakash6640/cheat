@@ -74,7 +74,8 @@ screenshot (full res PNG)
 - **Warm start:** OCR and the model load in the background when the app starts, so the first `Ctrl+H` doesn't wait.
 - **Speed:** CUDA is tried first (Vulkan/CPU as fallbacks), OCR runs on at most 1920px, answers are capped at 350 tokens. Timing (first token, tokens/s) and the GPU used are logged to `app-log.txt`.
 - **Setup:** double-click `download-model.bat` once (resumable download, size-checked). The model is stored in `%APPDATA%\mini-overlay\models`, outside the repo.
-- **Limitation:** the app reads **text** on screen, so images and diagrams with no text aren't understood. Next: LoRA fine-tune on DSA questions.
+- **Limitation:** the app reads **text** on screen, so images and diagrams with no text aren't understood.
+- **DSA fine-tune:** LoRA-tuned on ~2.5k DSA problems to answer in Java as approach → complexity → code, evaluated before vs after on held-out problems. See [`training/`](training/README.md).
 
 ## Run it (Windows)
 1. Install [Node.js](https://nodejs.org).
@@ -87,4 +88,4 @@ Settings (prompt, answer length, custom model path) are in `config.json`.
 Other platforms: `npm install && npm start`.
 
 ## Stack
-Electron 33 · Node.js · llama.cpp (node-llama-cpp, CUDA) · Qwen3.5-4B GGUF · tesseract.js OCR · @electron/asar · @electron/fuses · REA
+Electron 33 · Node.js · llama.cpp (node-llama-cpp, CUDA) · Qwen3.5-4B GGUF · Unsloth LoRA fine-tune · tesseract.js OCR · @electron/asar · @electron/fuses · REA

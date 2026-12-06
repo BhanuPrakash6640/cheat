@@ -1,4 +1,4 @@
 {
-  "prompt": "Briefly describe what is on this screen and help with any question or problem visible. Keep it short.",
-  "localMaxTokens": 350
+  "prompt": "Solve this problem in Java: approach, complexity, then code.",
+  "localMaxTokens": 450
 }
