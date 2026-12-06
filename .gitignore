@@ -1,0 +1,10 @@
+node_modules/
+build/
+reversed/
+min/
+*.asar
+electron.zip
+
+# secrets - never commit
+.env
+gemini-key.txt

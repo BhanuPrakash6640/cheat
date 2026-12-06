@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'">
+  <style>
+    html, body { margin: 0; background: transparent; font-family: system-ui, sans-serif; }
+    .card {
+      margin: 8px; padding: 14px; border-radius: 14px;
+      background: rgba(20, 20, 28, 0.85); color: #eee;
+      max-height: 380px; display: flex; flex-direction: column;
+      -webkit-app-region: drag;
+    }
+    h3 { margin: 0 0 6px; font-size: 15px; }
+    p  { margin: 3px 0; font-size: 12px; opacity: .8; }
+    .row { display: flex; gap: 10px; margin-top: 8px; min-height: 0; flex: 1; }
+    img { width: 120px; height: fit-content; border-radius: 6px; }
+    #answer {
+      flex: 1; font-size: 13px; line-height: 1.4; white-space: pre-wrap;
+      overflow-y: auto; -webkit-app-region: no-drag; opacity: 1;
+    }
+    .thinking { opacity: .6; font-style: italic; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h3>mini-overlay</h3>
+    <p id="info">loading...</p>
+    <p>Ctrl+B: show/hide &nbsp;|&nbsp; Ctrl+H: screenshot + ask AI</p>
+    <div class="row">
+      <img id="shot" alt="">
+      <div id="answer">Press Ctrl+H to try it.</div>
+    </div>
+    <p id="timing"></p>
+  </div>
+  <script src="renderer.js"></script>
+</body>
+</html>

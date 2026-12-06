@@ -1,0 +1,39 @@
+// RENDERER: the web page. No Node access, no API key - only what preload exposed.
+const answerEl = document.getElementById('answer');
+const timingEl = document.getElementById('timing');
+let firstMs = 0;
+
+window.overlay.getInfo().then(i => {
+  document.getElementById('info').textContent =
+    `${i.platform} | electron ${i.electron} | AI: ${i.hasKey ? 'Gemini' : 'mock mode'}`;
+});
+
+window.overlay.onScreenshot(dataUrl => {
+  document.getElementById('shot').src = dataUrl;
+});
+
+window.overlay.onStatus(() => {
+  answerEl.textContent = 'Thinking...';
+  answerEl.className = 'thinking';
+  timingEl.textContent = '';
+});
+
+window.overlay.onFirstWord(ms => {
+  firstMs = ms;
+  answerEl.textContent = '';     // clear "Thinking..." when the first words arrive
+  answerEl.className = '';
+});
+
+window.overlay.onChunk(text => {
+  answerEl.textContent += text;  // textContent, not innerHTML: never render AI output as HTML
+  answerEl.scrollTop = answerEl.scrollHeight;
+});
+
+window.overlay.onDone(ms => {
+  timingEl.textContent = `first words: ${(firstMs / 1000).toFixed(1)}s | full answer: ${(ms / 1000).toFixed(1)}s`;
+});
+
+window.overlay.onError(msg => {
+  answerEl.textContent = 'Error: ' + msg;
+  answerEl.className = '';
+});
