@@ -25,7 +25,10 @@
       "renderer.js",
       "index.html",
       "package.json",
-      "tray.png"
+      "tray.png",
+      "local-ai.js",
+      "ocr-data/**",
+      "node_modules/**"
     ],
     "asar": true,
     "afterPack": "./fuses.js",
@@ -37,6 +40,14 @@
     },
     "directories": {
       "output": "dist"
-    }
+    },
+    "asarUnpack": [
+      "node_modules/node-llama-cpp/**",
+      "node_modules/@node-llama-cpp/**"
+    ]
+  },
+  "dependencies": {
+    "node-llama-cpp": "^3.22.4",
+    "tesseract.js": "^7.0.0"
   }
 }

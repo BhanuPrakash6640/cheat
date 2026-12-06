@@ -5,7 +5,7 @@ let firstMs = 0;
 
 window.overlay.getInfo().then(i => {
   document.getElementById('info').textContent =
-    `${i.platform} | electron ${i.electron} | AI: ${i.hasKey ? 'Gemini' : 'mock mode'}`;
+    `AI: ${i.mode === 'online' ? 'Gemini' : (i.offline ? 'offline Qwen3.5-4B' : (i.hasKey ? 'Gemini (offline model not installed)' : 'not set up'))}${i.mode !== 'online' && i.offline && i.hasKey ? ' + Gemini backup' : ''}`;
 });
 
 window.overlay.onScreenshot(dataUrl => {

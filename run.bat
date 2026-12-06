@@ -33,6 +33,10 @@ echo Electron fixed!
 
 :start
 echo.
+if not exist "node_modules\node-llama-cpp" (
+  echo Installing offline AI packages - first time only, about 400 MB...
+  call npm install
+)
 set "KEYFILE=%APPDATA%\mini-overlay\gemini-key.txt"
 if defined GEMINI_API_KEY goto launch
 if exist "%KEYFILE%" (

@@ -59,6 +59,24 @@ Lesson: **anything shipped inside a desktop app is public.** Secrets belong on a
 
 REA `audit-release-exposure` on the hardened `.exe`: all four Electron fuse checks went from **unknown** to **not observed** (no weakness found). The one remaining low note is the `electron.exe.pdb` path string from Electron's own upstream build, which is harmless. The code inside `app.asar` is still readable (that's how Electron works); the fuses stop it from being **changed or run in unintended ways**.
 
+## Offline AI (no internet, no API key)
+`Ctrl+H` works fully offline:
+
+```
+screenshot (full res PNG)
+   └─▶ OCR: tesseract.js + bundled English model (ocr-data/), ~0.5s, no download
+         └─▶ local LLM: Qwen3.5-4B (Apache 2.0), 4-bit Q4_K_M GGUF (~2.7GB)
+               run in-process with llama.cpp via node-llama-cpp
+               CUDA on NVIDIA GPUs (built for an RTX 3050 4GB), CPU fallback
+               thinking budget 0 + streaming → answer starts immediately
+```
+
+- **Model sizing:** a 4B model at 4-bit fits in 4GB of VRAM with a 4K context, so the whole model runs on the GPU.
+- **Warm start:** OCR and the model load in the background when the app starts, so the first `Ctrl+H` doesn't wait.
+- **Router (`aiMode` in config.json):** `auto` (default) = offline first, Gemini as backup · `offline` · `online` = Gemini first, offline as backup when the internet or API is down.
+- **Setup:** double-click `download-model.bat` once (resumable download, size-checked). The model is stored in `%APPDATA%\mini-overlay\models`, outside the repo.
+- **Limitation:** offline mode reads **text** on screen. Images and diagrams without text need Gemini (vision). Phase 2: LoRA fine-tune on DSA/coding Q&A.
+
 ## Reliability: what happens when the AI fails
 | Situation | What the app does |
 |---|---|
@@ -68,7 +86,7 @@ REA `audit-release-exposure` on the hardened `.exe`: all four Electron fuse chec
 | Answer cut off halfway | keeps what arrived and shows "press Ctrl+H to try again" |
 | Bad / expired API key | clear "API key problem" message (retrying won't help) |
 | No internet | "No internet connection" message |
-| All cloud models down | optional offline answer from local [Ollama](https://ollama.com) (`ollamaModel` in config) |
+| All cloud models down | falls back to the built-in offline model |
 
 Status notes ("retrying...", "switching to backup model...") show live in the overlay, and every failure is written to `app-log.txt`. The logic is tested against 8 simulated failure scenarios.
 
@@ -88,4 +106,4 @@ Answers were slow at first, so I:
 Other platforms: `npm install && npm start`.
 
 ## Stack
-Electron 33 · Node.js · Gemini API (REST + SSE) · @electron/asar · REA
+Electron 33 · Node.js · llama.cpp (node-llama-cpp, CUDA) · Qwen3.5-4B GGUF · tesseract.js OCR · Gemini API (REST + SSE) · @electron/asar · @electron/fuses · REA

@@ -2,6 +2,7 @@
 const { app, BrowserWindow, globalShortcut, ipcMain, desktopCapturer, screen, Tray, Menu, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const localAI = require('./local-ai'); // offline OCR + local LLM
 
 let win;
 let tray; // kept in a variable so it isn't garbage-collected (the icon would vanish)
@@ -14,6 +15,7 @@ function logLine(msg) {
   } catch { /* logging must never crash the app */ }
 }
 process.on('uncaughtException', (e) => logLine('CRASH: ' + (e.stack || e)));
+localAI.setLogger(logLine);
 
 // ---- Config (your API key lives ONLY here, in the main process) ----
 // FIX #2 (REA: extractable payload): the key is NEVER packed into app.asar.
@@ -84,19 +86,25 @@ function createWindow() {
   logLine('window created, loading page...');
 }
 
-// ---- Screen capture: returns { preview, base64 } ----
+// ---- Screen capture: returns { preview, base64 (small JPEG for Gemini), ocrPng (sharp, for offline OCR) } ----
 async function captureScreen() {
   const { width, height } = screen.getPrimaryDisplay().size;
-  // SPEED: long edge capped at 1024px - plenty for reading text, much less to upload
-  const scale = Math.min(1, 1024 / Math.max(width, height));
+  const sf = screen.getPrimaryDisplay().scaleFactor || 1;
+  // Capture at real pixel size (capped) so small code text stays readable for OCR
+  const cap = Math.min(1, 2560 / Math.max(width * sf, height * sf));
   const sources = await desktopCapturer.getSources({
     types: ['screen'],
-    thumbnailSize: { width: Math.round(width * scale), height: Math.round(height * scale) }
+    thumbnailSize: { width: Math.round(width * sf * cap), height: Math.round(height * sf * cap) }
   });
   const img = sources[0].thumbnail;
+  const sz = img.getSize();
+  // SPEED: Gemini gets a 1024px JPEG - plenty for a vision model, small upload
+  const k = Math.min(1, 1024 / Math.max(sz.width, sz.height));
+  const small = img.resize({ width: Math.round(sz.width * k), height: Math.round(sz.height * k) });
   return {
     preview: img.resize({ width: 400 }).toDataURL(),
-    base64: img.toJPEG(70).toString('base64')
+    base64: small.toJPEG(70).toString('base64'),
+    ocrPng: img.toPNG()
   };
 }
 
@@ -168,42 +176,13 @@ async function callGemini(model, key, prompt, base64Jpeg, generationConfig, onCh
   }
 }
 
-// Last-resort offline answer from a local Ollama vision model (only if configured)
-async function callOllama(cfg, prompt, base64Jpeg, onChunk) {
-  const base = cfg.ollamaUrl || 'http://localhost:11434';
-  const res = await fetch(`${base}/api/generate`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: cfg.ollamaModel, prompt, images: [base64Jpeg], stream: true })
-  });
-  if (!res.ok) throw new Error(`Ollama HTTP ${res.status}`);
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split('\n');
-    buffer = lines.pop();
-    for (const line of lines) {
-      try { const j = JSON.parse(line); if (j.response) onChunk(j.response); } catch {}
-    }
-  }
-}
-
 // onChunk(text): answer text as it streams.  onNote(text): status lines like "retrying...".
-async function askAI(base64Jpeg, onChunk, onNote = () => {}) {
+async function askGemini(base64Jpeg, onChunk, onNote = () => {}) {
   const cfg = loadConfig();
   const key = cfg.geminiApiKey;
   const prompt = cfg.prompt || 'Briefly describe what is on this screen and help with any question or problem visible. Keep it short.';
 
-  if (!key || key.startsWith('PASTE')) {
-    if (cfg.ollamaModel) { onNote('No Gemini key - using offline Ollama'); return callOllama(cfg, prompt, base64Jpeg, onChunk); }
-    await sleep(600);
-    onChunk('[MOCK MODE] No API key yet - restart with run and paste your key.');
-    return;
-  }
+  if (!key || key.startsWith('PASTE')) throw new Error('No Gemini key set');
 
   const primary = cfg.model || 'gemini-3.1-flash-lite';
   const backups = cfg.fallbackModels || ['gemini-3.6-flash', 'gemini-3.5-flash'];
@@ -239,15 +218,56 @@ async function askAI(base64Jpeg, onChunk, onNote = () => {}) {
     if (models.indexOf(model) < models.length - 1) onNote('Switching to backup model...');
   }
 
-  if (cfg.ollamaModel) {
-    try { onNote('Cloud AI is down - answering offline with Ollama...'); return await callOllama(cfg, prompt, base64Jpeg, onChunk); }
-    catch (e) { errors.push('ollama: ' + e.message); }
-  }
-
   const offline = errors.some(x => /fetch failed|ENOTFOUND|network/i.test(x));
   throw new Error(offline
     ? 'No internet connection. Check your Wi-Fi and press Ctrl+H again.'
     : 'AI is unavailable right now (all models failed). Wait a minute and press Ctrl+H again.');
+}
+
+
+// ---- Router: decides offline (local model) vs online (Gemini) ----
+// aiMode in config.json: "auto" (default: offline first, Gemini as backup), "offline", "online"
+async function askAI(shot, onChunk, onNote = () => {}) {
+  const base64Jpeg = shot.base64;
+  const cfg = loadConfig();
+  const mode = cfg.aiMode || 'auto';
+  const userData = app.getPath('userData');
+  const prompt = cfg.prompt || 'Briefly describe what is on this screen and help with any question or problem visible. Keep it short.';
+  const haveLocal = localAI.isModelInstalled(userData, cfg);
+  const haveKey = hasRealKey();
+
+  const runLocal = (chunkFn = onChunk) => localAI.askLocal({
+    baseDir: __dirname, userDataDir: userData, cfg,
+    jpegBuffer: shot.ocrPng, prompt, onChunk: chunkFn, onNote
+  });
+
+  if (mode === 'offline') return runLocal();
+
+  if (mode === 'online') {
+    try { return await askGemini(base64Jpeg, onChunk, onNote); }
+    catch (e) {
+      if (!haveLocal) throw e;
+      logLine('Gemini failed, falling back to offline model: ' + e.message);
+      onNote('Online AI failed - answering offline...');
+      return runLocal();
+    }
+  }
+
+  // auto: offline first
+  if (haveLocal) {
+    let started = false; // did the offline answer already start showing?
+    const tracked = (t) => { started = true; onChunk(t); };
+    try { return await runLocal(tracked); }
+    catch (e) {
+      logLine('offline model failed: ' + e.message);
+      if (started || !haveKey) throw e;
+      onNote('Offline model failed - trying Gemini...');
+      return askGemini(base64Jpeg, onChunk, onNote);
+    }
+  }
+  if (haveKey) return askGemini(base64Jpeg, onChunk, onNote);
+  await sleep(400);
+  onChunk('No AI set up yet.\n- Offline: double-click download-model in the project folder\n- Online: run the app via run and paste a Gemini key');
 }
 
 // Cluely trick #3: global hotkeys work even when another app is focused
@@ -274,7 +294,7 @@ function registerShortcuts() {
       win.webContents.send('screenshot-taken', shot.preview);   // IPC: main -> renderer
       win.webContents.send('ai-status', 'thinking');
       let first = true;
-      await askAI(shot.base64, (chunk) => {
+      await askAI(shot, (chunk) => {
         if (first) { win.webContents.send('ai-first-word', Date.now() - t0); first = false; }
         win.webContents.send('ai-chunk', chunk);
       }, (note) => win.webContents.send('ai-note', note));
@@ -314,7 +334,9 @@ ipcMain.handle('get-info', (event) => {
   return {
     platform: process.platform,
     electron: process.versions.electron,
-    hasKey: hasRealKey()
+    hasKey: hasRealKey(),
+    mode: loadConfig().aiMode || 'auto',
+    offline: localAI.isModelInstalled(app.getPath('userData'), loadConfig())
   };
 });
 
@@ -333,8 +355,9 @@ if (!app.requestSingleInstanceLock()) {
     createWindow();
     registerShortcuts();
     createTray();
+    localAI.preload(__dirname, app.getPath('userData'), loadConfig()); // warm up offline AI in background
   });
 }
 
-app.on('will-quit', () => globalShortcut.unregisterAll());
+app.on('will-quit', () => { globalShortcut.unregisterAll(); localAI.shutdown(); });
 app.on('window-all-closed', () => app.quit());

@@ -1,0 +1,114 @@
+// local-ai.js - fully OFFLINE answers: OCR (tesseract.js) + local LLM (llama.cpp via node-llama-cpp)
+// No internet, no API key. The model runs on your GPU (CUDA) if available, otherwise CPU.
+const path = require('path');
+const fs = require('fs');
+
+const MODEL_FILE = 'Qwen3.5-4B-Q4_K_M.gguf';
+
+let ocrWorker = null;      // tesseract worker, created once and reused
+let llm = null;            // { llama, model, context, session }
+let loadingPromise = null; // so two Ctrl+H presses don't load the model twice
+let log = () => {};
+
+function setLogger(fn) { log = fn; }
+
+// Where the model lives: %APPDATA%\mini-overlay\models\  (or a custom path from config)
+function modelPath(userDataDir, cfg = {}) {
+  return cfg.localModelPath || path.join(userDataDir, 'models', MODEL_FILE);
+}
+
+function isModelInstalled(userDataDir, cfg) {
+  try { return fs.statSync(modelPath(userDataDir, cfg)).size > 100 * 1024 * 1024; } catch { return false; }
+}
+
+// ---------- 1) OCR: screenshot -> text ----------
+async function getOcrWorker(baseDir) {
+  if (ocrWorker) return ocrWorker;
+  const { createWorker } = require('tesseract.js');
+  ocrWorker = await createWorker('eng', 1, {
+    langPath: path.join(baseDir, 'ocr-data'),   // bundled eng.traineddata.gz -> no download
+    cachePath: path.join(require('os').tmpdir(), 'mini-overlay-ocr'),
+    gzip: true
+  });
+  return ocrWorker;
+}
+
+async function ocr(baseDir, jpegBuffer) {
+  const worker = await getOcrWorker(baseDir);
+  const { data } = await worker.recognize(jpegBuffer);
+  // Clean up: drop empty lines and lines that are mostly OCR noise
+  return data.text
+    .split('\n')
+    .map(l => l.trimEnd())
+    .filter(l => l.trim().length > 1 && /[a-zA-Z0-9]/.test(l))
+    .join('\n')
+    .slice(0, 6000); // keep the prompt small enough for a 4B model
+}
+
+// ---------- 2) Local LLM ----------
+async function loadModel(userDataDir, cfg = {}) {
+  if (llm) return llm;
+  if (loadingPromise) return loadingPromise;
+  loadingPromise = (async () => {
+    const t0 = Date.now();
+    const { getLlama, LlamaChatSession } = await import('node-llama-cpp'); // ESM-only package
+    const llama = await getLlama({ gpu: cfg.localGpu || 'auto' });     // CUDA on RTX GPUs, else CPU
+    const model = await llama.loadModel({
+      modelPath: modelPath(userDataDir, cfg),
+      gpuLayers: 'auto'                                            // as many layers as fit in VRAM
+    });
+    const context = await model.createContext({ contextSize: { max: cfg.localContextSize || 4096 } });
+    const session = new LlamaChatSession({
+      contextSequence: context.getSequence(),
+      systemPrompt:
+        'You are a concise on-screen assistant. You receive text read from the user\'s screen by OCR ' +
+        '(it may contain small OCR mistakes). Answer the question or solve the problem shown. ' +
+        'For coding problems: give the approach in 1-2 lines, then clean code. Keep answers short.'
+    });
+    llm = { llama, model, context, session };
+    log(`local model loaded in ${Date.now() - t0}ms (gpu: ${llama.gpu || 'cpu'}, layers on GPU: ${model.gpuLayers})`);
+    return llm;
+  })();
+  try { return await loadingPromise; } finally { loadingPromise = null; }
+}
+
+// Start loading in the background so the first Ctrl+H is fast
+function preload(baseDir, userDataDir, cfg) {
+  if (!isModelInstalled(userDataDir, cfg)) return;
+  getOcrWorker(baseDir).catch(e => log('OCR preload failed: ' + e.message));
+  loadModel(userDataDir, cfg).catch(e => log('model preload failed: ' + e.message));
+}
+
+// ---------- 3) Full offline pipeline ----------
+async function askLocal({ baseDir, userDataDir, cfg, jpegBuffer, prompt, onChunk, onNote }) {
+  if (!isModelInstalled(userDataDir, cfg)) {
+    throw new Error('Offline model not installed. Double-click download-model in the project folder.');
+  }
+  onNote('Reading screen (offline OCR)...');
+  const t0 = Date.now();
+  const text = await ocr(baseDir, jpegBuffer);
+  log(`OCR ${Date.now() - t0}ms, ${text.length} chars`);
+  if (!text.trim()) {
+    onChunk('[offline] No readable text found on screen. The offline model reads text only - try Gemini for images/diagrams.');
+    return;
+  }
+
+  if (!llm) onNote('Loading offline model (first time only)...');
+  const { session } = await loadModel(userDataDir, cfg);
+  session.resetChatHistory(); // each Ctrl+H is a fresh question
+
+  onNote('Thinking offline...');
+  await session.prompt(`Screen text:\n"""\n${text}\n"""\n\n${prompt}`, {
+    maxTokens: cfg.maxOutputTokens || 500,
+    temperature: 0.3,
+    budgets: { thoughtTokens: 0 },   // no hidden "thinking" -> answers start immediately
+    onTextChunk: onChunk
+  });
+}
+
+async function shutdown() {
+  try { if (ocrWorker) await ocrWorker.terminate(); } catch {}
+  try { if (llm) await llm.model.dispose(); } catch {}
+}
+
+module.exports = { askLocal, preload, isModelInstalled, modelPath, setLogger, shutdown, MODEL_FILE, ocr };
