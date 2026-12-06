@@ -36,10 +36,16 @@ function isModelInstalled(userDataDir, cfg) {
 async function getOcrWorker(baseDir) {
   if (ocrWorker) return ocrWorker;
   const { createWorker } = require('tesseract.js');
+  // In the packaged .exe the app lives in app.asar, but the OCR worker thread needs real files,
+  // so node_modules + ocr-data are unpacked to app.asar.unpacked (see "asarUnpack" in package.json).
+  const unpacked = baseDir.replace(/app\.asar(?=[\\/]|$)/, 'app.asar.unpacked');
+  const root = fs.existsSync(unpacked) ? unpacked : baseDir;
+  const workerScript = path.join(root, 'node_modules', 'tesseract.js', 'src', 'worker-script', 'node', 'index.js');
   ocrWorker = await createWorker('eng', 1, {
-    langPath: path.join(baseDir, 'ocr-data'),   // bundled eng.traineddata.gz -> no download
+    langPath: path.join(root, 'ocr-data'),   // bundled eng.traineddata.gz -> no download
     cachePath: path.join(require('os').tmpdir(), 'mini-overlay-ocr'),
-    gzip: true
+    gzip: true,
+    ...(fs.existsSync(workerScript) ? { workerPath: workerScript } : {})
   });
   return ocrWorker;
 }

@@ -28,7 +28,13 @@
       "tray.png",
       "local-ai.js",
       "ocr-data/**",
-      "node_modules/**"
+      "node_modules/**",
+      "!node_modules/node-llama-cpp/llama/llama.cpp/**",
+      "!node_modules/node-llama-cpp/llama/gitRelease.bundle",
+      "!node_modules/node-llama-cpp/llama/localBuilds/**",
+      "!node_modules/@node-llama-cpp/win-x64-cuda*/**",
+      "!node_modules/@node-llama-cpp/win-arm64/**",
+      "!node_modules/node-llama-cpp/llama/lastBuild.json"
     ],
     "asar": true,
     "afterPack": "./fuses.js",
@@ -42,9 +48,10 @@
       "output": "dist"
     },
     "asarUnpack": [
-      "node_modules/node-llama-cpp/**",
-      "node_modules/@node-llama-cpp/**"
-    ]
+      "node_modules/**",
+      "ocr-data/**"
+    ],
+    "npmRebuild": false
   },
   "dependencies": {
     "node-llama-cpp": "^3.22.4",

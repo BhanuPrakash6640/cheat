@@ -41,7 +41,7 @@ Ctrl+H ─▶ main.js (main process)
 Lesson: **anything shipped inside a desktop app is public.** Secrets belong on a server or in per-user storage.
 
 ## Release build & hardening
-`npm run dist` builds a Windows release (`dist/mini-overlay-1.0.0-win.zip`) with electron-builder. A post-pack hook (`fuses.js`) flips Electron **fuses**, one-way switches baked into the `.exe`:
+`npm run dist` builds a Windows release (`dist/mini-overlay-1.0.0-win.zip`, ~170MB with the offline AI engine) with electron-builder. Native llama.cpp binaries, the OCR worker and the language data are `asarUnpack`ed, because worker threads and native addons need real files. llama.cpp sources, CUDA builds and stray local builds are excluded (they were ~500MB of dead weight). A post-pack hook (`fuses.js`) flips Electron **fuses**, one-way switches baked into the `.exe`:
 
 | Fuse | Setting | Blocks |
 |---|---|---|
