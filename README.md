@@ -49,9 +49,11 @@ Lesson: **anything shipped inside a desktop app is public.** Secrets belong on a
 | EnableNodeCliInspectArguments | off | attaching a debugger with `--inspect` |
 | EnableEmbeddedAsarIntegrityValidation | off* | running a tampered `app.asar` |
 | OnlyLoadAppFromAsar | on | swapping in a loose `app/` folder |
-| GrantFileProtocolExtraPrivileges | off | extra powers for `file://` pages |
+| GrantFileProtocolExtraPrivileges | on** | extra powers for `file://` pages |
 
 \* Turned off because this build is made on Linux. The integrity record gets stored as `resources/app.asar`, Windows looks for `resources\app.asar`, and the app refused to start (`FATAL: Failed to find file integrity info`). Found from the Electron log and fixed. Enable it when building on Windows.
+
+\*\* Left on: the UI loads from `file://`, and with this fuse off the transparent window stayed blank, so the app ran invisibly in the background. The app also has a single-instance lock and writes `app-log.txt` next to the `.exe` for debugging.
 
 REA `audit-release-exposure` on the hardened `.exe`: all four Electron fuse checks went from **unknown** to **not observed** (no weakness found). The one remaining low note is the `electron.exe.pdb` path string from Electron's own upstream build, which is harmless. The code inside `app.asar` is still readable (that's how Electron works); the fuses stop it from being **changed or run in unintended ways**.
 

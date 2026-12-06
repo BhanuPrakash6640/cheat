@@ -13,3 +13,6 @@ gemini-key.txt
 # release builds (too big for git - use GitHub Releases)
 *.zip
 mini-overlay-1.0.0-win/
+app-log.txt
+debug-*.txt
+stop-log.txt

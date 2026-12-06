@@ -14,7 +14,8 @@ exports.default = async function (context) {
     // EnableEmbeddedAsarIntegrityValidation left OFF: when built on Linux, the integrity record is stored as
     // "resources/app.asar" but Windows looks for "resources\\app.asar" and refuses to start. Enable it when building on Windows.
     [FuseV1Options.EnableCookieEncryption]: true,               // cookies encrypted at rest
-    [FuseV1Options.GrantFileProtocolExtraPrivileges]: false     // file:// pages get no extra powers
+    // GrantFileProtocolExtraPrivileges left ON (default): our UI is loaded from file://, and turning it
+    // off left the transparent window blank = an invisible app running in the background.
   });
   console.log('Fuses flipped on', exe);
 };

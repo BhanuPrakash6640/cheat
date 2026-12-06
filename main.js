@@ -5,6 +5,15 @@ const fs = require('fs');
 
 let win;
 
+// ---- Simple log file next to the .exe (or project folder in dev) so problems are visible ----
+function logLine(msg) {
+  try {
+    const dir = app.isPackaged ? path.dirname(app.getPath('exe')) : __dirname;
+    fs.appendFileSync(path.join(dir, 'app-log.txt'), `[${new Date().toISOString()}] ${msg}\n`);
+  } catch { /* logging must never crash the app */ }
+}
+process.on('uncaughtException', (e) => logLine('CRASH: ' + (e.stack || e)));
+
 // ---- Config (your API key lives ONLY here, in the main process) ----
 // FIX #2 (REA: extractable payload): the key is NEVER packed into app.asar.
 //   1st choice: GEMINI_API_KEY environment variable
@@ -64,7 +73,14 @@ function createWindow() {
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
+  win.webContents.on('did-finish-load', () => logLine('page loaded OK'));
+  win.webContents.on('did-fail-load', (_e, code, desc, url) => logLine(`PAGE FAILED: ${code} ${desc} ${url}`));
+  win.webContents.on('render-process-gone', (_e, d) => logLine('RENDERER GONE: ' + JSON.stringify(d)));
+  win.webContents.on('console-message', (_e, level, message) => { if (level >= 2) logLine('PAGE ERROR: ' + message); });
+  win.on('show', () => logLine('window shown'));
+
   win.loadFile('index.html');
+  logLine('window created, loading page...');
 }
 
 // ---- Screen capture: returns { preview, base64 } ----
@@ -193,10 +209,22 @@ ipcMain.handle('get-info', (event) => {
   };
 });
 
-app.whenReady().then(() => {
-  createWindow();
-  registerShortcuts();
-});
+// Only ONE copy may run. A second double-click just brings the existing overlay back
+// instead of starting another copy (multiple copies fought over hotkeys and froze the PC).
+if (!app.requestSingleInstanceLock()) {
+  logLine('second copy blocked - showing the existing overlay instead');
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (win) { win.show(); win.focus(); }
+  });
+
+  app.whenReady().then(() => {
+    logLine(`app start (electron ${process.versions.electron}, packaged=${app.isPackaged})`);
+    createWindow();
+    registerShortcuts();
+  });
+}
 
 app.on('will-quit', () => globalShortcut.unregisterAll());
 app.on('window-all-closed', () => app.quit());
