@@ -174,6 +174,19 @@ ipcMain.handle('get-info', (event) => {
   };
 });
 
+// GPU pinning for the packaged .exe: llama.cpp only sees env vars that exist when the process starts,
+// so if a GPU choice is saved but wasn't in our startup environment, relaunch once with it set.
+(() => {
+  try {
+    const g = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'gpu.json'), 'utf-8'));
+    if (app.isPackaged && g.vkDevice !== undefined && !g.pinFailed && process.env.GGML_VK_VISIBLE_DEVICES === undefined) {
+      process.env.GGML_VK_VISIBLE_DEVICES = String(g.vkDevice);
+      app.relaunch();
+      app.exit(0);
+    }
+  } catch { /* no saved GPU choice yet */ }
+})();
+
 // Only ONE copy may run. A second double-click just brings the existing overlay back
 // instead of starting another copy (multiple copies fought over hotkeys and froze the PC).
 if (!app.requestSingleInstanceLock()) {

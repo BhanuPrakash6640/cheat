@@ -38,6 +38,9 @@ if not exist "node_modules\node-llama-cpp" (
   call npm install
 )
 :launch
+rem GPU pinning: llama.cpp reads this only at process start, so set it BEFORE launching (saved by the app in gpu.json)
+for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "try { $g = Get-Content -Raw $env:APPDATA\mini-overlay\gpu.json | ConvertFrom-Json; if ($g.vkDevice -ne $null -and -not $g.pinFailed) { $g.vkDevice } } catch {}"`) do set "GGML_VK_VISIBLE_DEVICES=%%i"
+if defined GGML_VK_VISIBLE_DEVICES echo Using GPU device %GGML_VK_VISIBLE_DEVICES% - dedicated NVIDIA GPU
 echo.
 echo Starting overlay... Ctrl+B show/hide, Ctrl+H screenshot
 echo KEEP THIS WINDOW OPEN - closing it closes the overlay.

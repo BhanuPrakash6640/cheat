@@ -10,6 +10,9 @@ let ocrWorker = null;      // tesseract worker, created once and reused
 let llm = null;            // { llama, model, context, session }
 let loadingPromise = null; // so two Ctrl+H presses don't load the model twice
 let log = () => {};
+// Captured at startup: on Windows the C runtime only sees env vars that existed when the process STARTED,
+// so setting process.env later has no effect on llama.cpp. We need it set before launch (run.bat / relaunch).
+const VK_AT_START = process.env.GGML_VK_VISIBLE_DEVICES;
 
 function setLogger(fn) { log = fn; }
 
@@ -68,9 +71,6 @@ async function loadModel(userDataDir, cfg = {}) {
     let gpuCfg = {};
     try { gpuCfg = JSON.parse(fs.readFileSync(gpuFile, 'utf-8')); } catch {}
     const saveGpu = () => { try { fs.writeFileSync(gpuFile, JSON.stringify(gpuCfg, null, 2)); } catch {} };
-    if (gpuCfg.vkDevice !== undefined && !process.env.GGML_VK_VISIBLE_DEVICES) {
-      process.env.GGML_VK_VISIBLE_DEVICES = String(gpuCfg.vkDevice);
-    }
 
     const { getLlama, LlamaChatSession } = await import('node-llama-cpp'); // ESM-only package
     // build: 'never' = only use prebuilt binaries, never try to compile llama.cpp on the user's PC.
@@ -95,13 +95,20 @@ async function loadModel(userDataDir, cfg = {}) {
       log(`backend: ${llama.gpu || 'cpu'} | devices: ${names.join(', ') || 'none'} | VRAM free ${(v.free / 1e9).toFixed(1)}GB of ${(v.total / 1e9).toFixed(1)}GB`);
     } catch {}
 
-    // Vulkan sees several GPUs incl. a dedicated NVIDIA/AMD one -> pin to it and restart once
-    if (llama.gpu === 'vulkan' && names.length > 1 && process.env.GGML_VK_VISIBLE_DEVICES === undefined) {
+    // Vulkan sees several GPUs incl. a dedicated NVIDIA/AMD one -> pin to it.
+    // The setting must exist BEFORE the process starts, so we set it and relaunch (the new process inherits it).
+    if (llama.gpu === 'vulkan' && names.length > 1) {
       const idx = names.findIndex(n => /nvidia|geforce|rtx|gtx|radeon rx/i.test(n));
-      if (idx >= 0) {
+      if (idx >= 0 && VK_AT_START === undefined && !gpuCfg.pinFailed) {
         gpuCfg.vkDevice = idx; saveGpu();
+        process.env.GGML_VK_VISIBLE_DEVICES = String(idx); // inherited by the relaunched process
         log(`pinning Vulkan to "${names[idx]}" (device ${idx}) - restarting once`);
         const err = new Error('RESTART_FOR_GPU'); err.restart = true; throw err;
+      }
+      if (VK_AT_START !== undefined) {
+        // started WITH the setting but still sees several GPUs -> this build ignores it; stop trying
+        log(`GGML_VK_VISIBLE_DEVICES=${VK_AT_START} had no effect - giving up on pinning`);
+        gpuCfg.pinFailed = true; saveGpu();
       }
     }
     if (llama.gpu === 'vulkan' && gpuCfg.vkDevice !== undefined && names.length && !names.some(n => /nvidia|geforce|rtx|gtx|radeon rx/i.test(n))) {
