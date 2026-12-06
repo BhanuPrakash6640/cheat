@@ -104,7 +104,8 @@ async function captureScreen() {
   return {
     preview: img.resize({ width: 400 }).toDataURL(),
     base64: small.toJPEG(70).toString('base64'),
-    ocrPng: img.toPNG()
+    // SPEED: OCR on max 1920px width - still sharp for text, much faster than full 2560px
+    ocrPng: (sz.width > 1920 ? img.resize({ width: 1920, quality: 'best' }) : img).toPNG()
   };
 }
 

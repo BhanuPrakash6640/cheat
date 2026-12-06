@@ -35,7 +35,9 @@ async function getOcrWorker(baseDir) {
 
 async function ocr(baseDir, jpegBuffer) {
   const worker = await getOcrWorker(baseDir);
+  const t0 = Date.now();
   const { data } = await worker.recognize(jpegBuffer);
+  log(`OCR recognize ${Date.now() - t0}ms`);
   // Clean up: drop empty lines and lines that are mostly OCR noise
   return data.text
     .split('\n')
@@ -52,7 +54,24 @@ async function loadModel(userDataDir, cfg = {}) {
   loadingPromise = (async () => {
     const t0 = Date.now();
     const { getLlama, LlamaChatSession } = await import('node-llama-cpp'); // ESM-only package
-    const llama = await getLlama({ gpu: cfg.localGpu || 'auto' });     // CUDA on RTX GPUs, else CPU
+    // SPEED: force CUDA (NVIDIA) first. "auto" picked Vulkan, which can land on the slow Intel iGPU.
+    // build: 'never' = only use prebuilt binaries, never try to compile llama.cpp on the user's PC.
+    let llama;
+    const order = cfg.localGpu ? [cfg.localGpu] : ['cuda', 'vulkan', false];
+    for (const gpu of order) {
+      try {
+        llama = await getLlama({ gpu, build: 'never' });
+        break;
+      } catch (e) {
+        log(`GPU backend "${gpu}" unavailable: ${e.message}`);
+      }
+    }
+    if (!llama) throw new Error('No working llama.cpp backend (CUDA/Vulkan/CPU) found');
+    try {
+      const names = await llama.getGpuDeviceNames();
+      const v = await llama.getVramState();
+      log(`backend: ${llama.gpu || 'cpu'} | devices: ${names.join(', ') || 'none'} | VRAM free ${(v.free / 1e9).toFixed(1)}GB of ${(v.total / 1e9).toFixed(1)}GB`);
+    } catch {}
     const model = await llama.loadModel({
       modelPath: modelPath(userDataDir, cfg),
       gpuLayers: 'auto'                                            // as many layers as fit in VRAM
@@ -98,12 +117,16 @@ async function askLocal({ baseDir, userDataDir, cfg, jpegBuffer, prompt, onChunk
   session.resetChatHistory(); // each Ctrl+H is a fresh question
 
   onNote('Thinking offline...');
+  const g0 = Date.now();
+  let firstMs = 0, chunks = 0;
   await session.prompt(`Screen text:\n"""\n${text}\n"""\n\n${prompt}`, {
-    maxTokens: cfg.maxOutputTokens || 500,
+    maxTokens: cfg.localMaxTokens || 350,
     temperature: 0.3,
     budgets: { thoughtTokens: 0 },   // no hidden "thinking" -> answers start immediately
-    onTextChunk: onChunk
+    onTextChunk: (t) => { if (!chunks++) firstMs = Date.now() - g0; onChunk(t); }
   });
+  const total = (Date.now() - g0) / 1000;
+  log(`LLM: first token ${firstMs}ms, ${chunks} chunks in ${total.toFixed(1)}s (~${(chunks / Math.max(total - firstMs / 1000, 0.01)).toFixed(1)} tok/s)`);
 }
 
 async function shutdown() {
