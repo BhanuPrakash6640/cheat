@@ -3,9 +3,16 @@ const answerEl = document.getElementById('answer');
 const timingEl = document.getElementById('timing');
 let firstMs = 0;
 
+let infoText = '';
 window.overlay.getInfo().then(i => {
-  document.getElementById('info').textContent =
+  infoText =
     `AI: ${i.offline ? 'offline ' + i.modelName : 'model not installed - double-click download-model'}`;
+  document.getElementById('info').textContent = infoText + (i.offline ? (i.ready ? '  ·  ready ✓' : '  ·  warming up…') : '');
+});
+
+// Model + OCR finished loading and warming up -> safe to press Ctrl+H for a fast answer
+window.overlay.onReady(() => {
+  document.getElementById('info').textContent = infoText + '  ·  ready ✓';
 });
 
 window.overlay.onScreenshot(dataUrl => {

@@ -170,7 +170,8 @@ ipcMain.handle('get-info', (event) => {
     platform: process.platform,
     electron: process.versions.electron,
     offline: localAI.isModelInstalled(app.getPath('userData'), loadConfig()),
-    modelName: localAI.modelName(app.getPath('userData'), loadConfig())
+    modelName: localAI.modelName(app.getPath('userData'), loadConfig()),
+    ready: localAI.isReady()
   };
 });
 
@@ -207,6 +208,9 @@ if (!app.requestSingleInstanceLock()) {
       logLine('restarting to apply GPU choice');
       app.relaunch();
       app.exit(0);
+    }, () => {
+      logLine('offline AI ready');
+      if (win && !win.isDestroyed()) win.webContents.send('ai-ready');
     }); // warm up offline AI in background
   });
 }

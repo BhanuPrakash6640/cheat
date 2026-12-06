@@ -132,6 +132,15 @@ async function loadModel(userDataDir, cfg = {}) {
       // MUST match SYSTEM_PROMPT in training/build_dataset.py (the fine-tuned model was trained on it)
       systemPrompt: "You are a DSA interview assistant. You receive text read from the user's screen by OCR (it may contain small OCR mistakes). Solve the problem shown in Java. Answer in this format: the approach in 1-3 short sentences, then time and space complexity, then clean Java code. Keep it short."
     });
+    // WARM-UP: the first generation on a GPU compiles shaders and fills caches (took ~29s on the first
+    // question in the packaged app). Do it now, in the background, with a 1-token dummy prompt.
+    try {
+      const w0 = Date.now();
+      await session.prompt('Say OK.', { maxTokens: 1, budgets: { thoughtTokens: 0 } });
+      session.resetChatHistory();
+      log(`warm-up done in ${Date.now() - w0}ms`);
+    } catch (e) { log('warm-up failed (not fatal): ' + e.message); }
+
     llm = { llama, model, context, session };
     log(`model file: ${path.basename(modelPath(userDataDir, cfg))}`);
     log(`local model loaded in ${Date.now() - t0}ms (gpu: ${llama.gpu || 'cpu'}, layers on GPU: ${model.gpuLayers})`);
@@ -141,14 +150,17 @@ async function loadModel(userDataDir, cfg = {}) {
 }
 
 // Start loading in the background so the first Ctrl+H is fast
-function preload(baseDir, userDataDir, cfg, onRestartNeeded = () => {}) {
+function preload(baseDir, userDataDir, cfg, onRestartNeeded = () => {}, onReady = () => {}) {
   if (!isModelInstalled(userDataDir, cfg)) return;
-  getOcrWorker(baseDir).catch(e => log('OCR preload failed: ' + e.message));
-  loadModel(userDataDir, cfg).catch(e => {
-    if (e.restart) return onRestartNeeded();
-    log('model preload failed: ' + e.message);
-  });
+  Promise.all([getOcrWorker(baseDir), loadModel(userDataDir, cfg)])
+    .then(() => onReady())
+    .catch(e => {
+      if (e.restart) return onRestartNeeded();
+      log('preload failed: ' + e.message);
+    });
 }
+
+function isReady() { return !!llm && !!ocrWorker; }
 
 // ---------- 3) Full offline pipeline ----------
 async function askLocal({ baseDir, userDataDir, cfg, jpegBuffer, prompt, onChunk, onNote }) {
@@ -164,7 +176,7 @@ async function askLocal({ baseDir, userDataDir, cfg, jpegBuffer, prompt, onChunk
     return;
   }
 
-  if (!llm) onNote('Loading offline model (first time only)...');
+  if (!llm) onNote('Warming up the offline model (only right after start)...');
   const { session } = await loadModel(userDataDir, cfg);
   session.resetChatHistory(); // each Ctrl+H is a fresh question
 
@@ -186,4 +198,4 @@ async function shutdown() {
   try { if (llm) await llm.model.dispose(); } catch {}
 }
 
-module.exports = { askLocal, preload, isModelInstalled, modelPath, modelName, setLogger, shutdown, MODEL_FILE, ocr };
+module.exports = { askLocal, preload, isReady, isModelInstalled, modelPath, modelName, setLogger, shutdown, MODEL_FILE, ocr };
