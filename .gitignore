@@ -16,3 +16,5 @@ mini-overlay-1.0.0-win/
 app-log.txt
 debug-*.txt
 stop-log.txt
+__pycache__/
+*.pyc
