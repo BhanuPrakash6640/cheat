@@ -37,3 +37,9 @@ window.overlay.onError(msg => {
   answerEl.textContent = 'Error: ' + msg;
   answerEl.className = '';
 });
+
+// Status notes from the safety net ("retrying...", "switching to backup model...")
+window.overlay.onNote(msg => {
+  if (answerEl.className === 'thinking') answerEl.textContent = msg;
+  timingEl.textContent = msg;
+});

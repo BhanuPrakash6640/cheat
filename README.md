@@ -59,6 +59,19 @@ Lesson: **anything shipped inside a desktop app is public.** Secrets belong on a
 
 REA `audit-release-exposure` on the hardened `.exe`: all four Electron fuse checks went from **unknown** to **not observed** (no weakness found). The one remaining low note is the `electron.exe.pdb` path string from Electron's own upstream build, which is harmless. The code inside `app.asar` is still readable (that's how Electron works); the fuses stop it from being **changed or run in unintended ways**.
 
+## Reliability: what happens when the AI fails
+| Situation | What the app does |
+|---|---|
+| Model busy / rate-limited (429, 5xx) | waits 1.5s and retries once |
+| Still failing, or model removed (404) | switches to backup models (`fallbackModels` in config) |
+| No reply for 20s | times out and moves on instead of hanging forever |
+| Answer cut off halfway | keeps what arrived and shows "press Ctrl+H to try again" |
+| Bad / expired API key | clear "API key problem" message (retrying won't help) |
+| No internet | "No internet connection" message |
+| All cloud models down | optional offline answer from local [Ollama](https://ollama.com) (`ollamaModel` in config) |
+
+Status notes ("retrying...", "switching to backup model...") show live in the overlay, and every failure is written to `app-log.txt`. The logic is tested against 8 simulated failure scenarios.
+
 ## Performance tuning
 Answers were slow at first, so I:
 - switched to `gemini-3.1-flash-lite` with `thinkingLevel: minimal`

@@ -8,5 +8,6 @@ contextBridge.exposeInMainWorld('overlay', {
   onFirstWord: (cb) => ipcRenderer.on('ai-first-word', (_e, ms) => cb(ms)),
   onChunk: (cb) => ipcRenderer.on('ai-chunk', (_e, text) => cb(text)),
   onDone: (cb) => ipcRenderer.on('ai-done', (_e, ms) => cb(ms)),
-  onError: (cb) => ipcRenderer.on('ai-error', (_e, msg) => cb(msg))
+  onError: (cb) => ipcRenderer.on('ai-error', (_e, msg) => cb(msg)),
+  onNote: (cb) => ipcRenderer.on('ai-note', (_e, msg) => cb(msg))
 });

@@ -3,5 +3,10 @@
   "model": "gemini-3.1-flash-lite",
   "prompt": "Briefly describe what is on this screen and help with any question or problem visible. Keep it short.",
   "thinkingLevel": "minimal",
-  "maxOutputTokens": 500
+  "maxOutputTokens": 500,
+  "fallbackModels": [
+    "gemini-3.6-flash",
+    "gemini-3.5-flash"
+  ],
+  "ollamaModel": ""
 }
