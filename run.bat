@@ -37,25 +37,6 @@ if not exist "node_modules\node-llama-cpp" (
   echo Installing offline AI packages - first time only, about 400 MB...
   call npm install
 )
-set "KEYFILE=%APPDATA%\mini-overlay\gemini-key.txt"
-if defined GEMINI_API_KEY goto launch
-if exist "%KEYFILE%" (
-  echo Using your saved Gemini key. To remove it, double-click forget-key.
-  goto launch
-)
-findstr /c:"PASTE_YOUR_KEY_HERE" config.json >nul 2>&1
-if errorlevel 1 goto launch
-echo No Gemini key saved yet.
-set /p "GEMINI_API_KEY=Paste your Gemini API key here (right-click to paste), or just press Enter for mock mode: "
-if not defined GEMINI_API_KEY goto launch
-set /p "SAVEKEY=Save this key so you never have to paste it again? (Y/N): "
-if /i not "%SAVEKEY%"=="Y" (
-  echo OK - key used for this run only.
-  goto launch
-)
-if not exist "%APPDATA%\mini-overlay" mkdir "%APPDATA%\mini-overlay"
-<nul set /p "=%GEMINI_API_KEY%" > "%KEYFILE%"
-echo Saved to %KEYFILE% (outside the project folder, never packed into the app).
 :launch
 echo.
 echo Starting overlay... Ctrl+B show/hide, Ctrl+H screenshot

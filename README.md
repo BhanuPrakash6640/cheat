@@ -2,7 +2,7 @@
 
 A tiny Cluely-style desktop AI overlay, built from scratch in Electron to learn **how these apps work** and then practise **reverse engineering and hardening** them.
 
-Press a hotkey, it screenshots your screen, sends it to Gemini, and streams the answer into a floating overlay that screen-share tools can't capture.
+Press a hotkey: it screenshots your screen, reads it with offline OCR, and a **local LLM running on your own GPU** streams the answer into a floating overlay that screen-share tools can't capture. **100% offline: no internet, no API keys, no cloud.**
 
 > Learning project. Built to understand the techniques, not to copy any commercial app's code.
 
@@ -12,20 +12,19 @@ Press a hotkey, it screenshots your screen, sends it to Gemini, and streams the 
 - **Global hotkeys**: `Ctrl+H` screenshot + ask AI, `Ctrl+B` show/hide, `Ctrl+Shift+Q` quit
 - **Tray icon** near the clock: Show / Hide / Quit
 - **Single instance**: launching it again just brings back the existing overlay
-- **Streaming AI answers**: Gemini `streamGenerateContent` over SSE, so words appear as they're generated
+- **Offline AI**: tesseract.js OCR + Qwen3.5-4B via llama.cpp (CUDA), streamed word by word
 - **Live timing**: shows time to first words and to the full answer
-- **Mock mode**: the full pipeline works with no API key
 
 ## Architecture
 ```
 Ctrl+H ─▶ main.js (main process)
-            ├─ desktopCapturer → screenshot (JPEG, max 1024px)
-            ├─ askAI() → Gemini API (key only ever lives here)
+            ├─ desktopCapturer → screenshot (PNG, max 1920px)
+            ├─ local-ai.js → OCR → local LLM (all on this PC)
             └─ IPC: screenshot-taken / ai-status / ai-chunk / ai-done
                     │
-           preload.js (contextBridge, 7 safe functions)
+           preload.js (contextBridge, safe functions only)
                     │
-           renderer.js + index.html (UI, no Node access, no key)
+           renderer.js + index.html (UI, no Node access)
 ```
 
 ## What I learned: reverse engineering & security
@@ -35,7 +34,7 @@ Ctrl+H ─▶ main.js (main process)
 
 | Finding | Fix |
 |---|---|
-| Everything inside `.asar` is readable, including `config.json` | API key is never packed. Read from env var or `%APPDATA%\mini-overlay\gemini-key.txt` |
+| Everything inside `.asar` is readable, including `config.json` | nothing secret is ever packed (the app went fully offline, so there are no API keys at all) |
 | IPC handler had no sender validation | `get-info` only answers our own window and page |
 | Window could navigate / open popups | `will-navigate` blocked, `setWindowOpenHandler` → deny |
 
@@ -73,37 +72,19 @@ screenshot (full res PNG)
 
 - **Model sizing:** a 4B model at 4-bit fits in 4GB of VRAM with a 4K context, so the whole model runs on the GPU.
 - **Warm start:** OCR and the model load in the background when the app starts, so the first `Ctrl+H` doesn't wait.
-- **Router (`aiMode` in config.json):** `auto` (default) = offline first, Gemini as backup · `offline` · `online` = Gemini first, offline as backup when the internet or API is down.
+- **Speed:** CUDA is tried first (Vulkan/CPU as fallbacks), OCR runs on at most 1920px, answers are capped at 350 tokens. Timing (first token, tokens/s) and the GPU used are logged to `app-log.txt`.
 - **Setup:** double-click `download-model.bat` once (resumable download, size-checked). The model is stored in `%APPDATA%\mini-overlay\models`, outside the repo.
-- **Limitation:** offline mode reads **text** on screen. Images and diagrams without text need Gemini (vision). Phase 2: LoRA fine-tune on DSA/coding Q&A.
-
-## Reliability: what happens when the AI fails
-| Situation | What the app does |
-|---|---|
-| Model busy / rate-limited (429, 5xx) | waits 1.5s and retries once |
-| Still failing, or model removed (404) | switches to backup models (`fallbackModels` in config) |
-| No reply for 20s | times out and moves on instead of hanging forever |
-| Answer cut off halfway | keeps what arrived and shows "press Ctrl+H to try again" |
-| Bad / expired API key | clear "API key problem" message (retrying won't help) |
-| No internet | "No internet connection" message |
-| All cloud models down | falls back to the built-in offline model |
-
-Status notes ("retrying...", "switching to backup model...") show live in the overlay, and every failure is written to `app-log.txt`. The logic is tested against 8 simulated failure scenarios.
-
-## Performance tuning
-Answers were slow at first, so I:
-- switched to `gemini-3.1-flash-lite` with `thinkingLevel: minimal`
-- streamed the response (SSE) instead of waiting for the full JSON
-- shrank the screenshot (1024px, JPEG 70) and capped output tokens
+- **Limitation:** the app reads **text** on screen, so images and diagrams with no text aren't understood. Next: LoRA fine-tune on DSA questions.
 
 ## Run it (Windows)
 1. Install [Node.js](https://nodejs.org).
 2. Double-click `run.bat`. It installs dependencies, repairs a broken Electron download if needed, and starts the app.
-3. Paste a free Gemini key from [Google AI Studio](https://aistudio.google.com) when asked, or press Enter for mock mode. Choose **Y** to remember it.
+3. Double-click `download-model.bat` once to get the offline model (~2.7GB, resumable).
+4. `Ctrl+H` to ask, `Ctrl+B` to show/hide, `Ctrl+Shift+Q` to quit. If it's ever stuck, run `stop-overlay.bat`.
 
-`forget-key.bat` deletes the saved key. Settings (model, prompt, thinking level) are in `config.json`. **Never put a real key in config.json.**
+Settings (prompt, answer length, custom model path) are in `config.json`.
 
 Other platforms: `npm install && npm start`.
 
 ## Stack
-Electron 33 · Node.js · llama.cpp (node-llama-cpp, CUDA) · Qwen3.5-4B GGUF · tesseract.js OCR · Gemini API (REST + SSE) · @electron/asar · @electron/fuses · REA
+Electron 33 · Node.js · llama.cpp (node-llama-cpp, CUDA) · Qwen3.5-4B GGUF · tesseract.js OCR · @electron/asar · @electron/fuses · REA

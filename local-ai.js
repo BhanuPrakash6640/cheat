@@ -108,7 +108,7 @@ async function askLocal({ baseDir, userDataDir, cfg, jpegBuffer, prompt, onChunk
   const text = await ocr(baseDir, jpegBuffer);
   log(`OCR ${Date.now() - t0}ms, ${text.length} chars`);
   if (!text.trim()) {
-    onChunk('[offline] No readable text found on screen. The offline model reads text only - try Gemini for images/diagrams.');
+    onChunk('[offline] No readable text found on screen. The offline model reads text only - open the question/code you want help with and press Ctrl+H again.');
     return;
   }
 

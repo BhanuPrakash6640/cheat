@@ -17,28 +17,13 @@ function logLine(msg) {
 process.on('uncaughtException', (e) => logLine('CRASH: ' + (e.stack || e)));
 localAI.setLogger(logLine);
 
-// ---- Config (your API key lives ONLY here, in the main process) ----
-// FIX #2 (REA: extractable payload): the key is NEVER packed into app.asar.
-//   1st choice: GEMINI_API_KEY environment variable
-//   2nd choice: config.json next to the project while developing (excluded by pack.js)
+// ---- Config: optional settings in config.json (prompt, answer length, model path) ----
 function loadConfig() {
-  let cfg = {};
   try {
-    cfg = JSON.parse(fs.readFileSync(path.join(__dirname, 'config.json'), 'utf-8'));
-  } catch { /* no config file -> mock mode */ }
-  // Saved key (written by run.bat when you choose "save"): %APPDATA%\mini-overlay\gemini-key.txt
-  // It lives OUTSIDE the project, so it never gets packed or shared by accident.
-  try {
-    const saved = fs.readFileSync(path.join(app.getPath('userData'), 'gemini-key.txt'), 'utf-8').trim();
-    if (saved) cfg.geminiApiKey = saved;
-  } catch { /* not saved yet */ }
-  if (process.env.GEMINI_API_KEY) cfg.geminiApiKey = process.env.GEMINI_API_KEY.trim();
-  return cfg;
-}
-
-function hasRealKey() {
-  const k = loadConfig().geminiApiKey;
-  return !!(k && !k.startsWith('PASTE'));
+    return JSON.parse(fs.readFileSync(path.join(__dirname, 'config.json'), 'utf-8'));
+  } catch {
+    return {}; // packaged app has no config.json -> defaults
+  }
 }
 
 // FIX #1 (REA: 0 sender-validation checks): only answer IPC from OUR page.
@@ -86,7 +71,7 @@ function createWindow() {
   logLine('window created, loading page...');
 }
 
-// ---- Screen capture: returns { preview, base64 (small JPEG for Gemini), ocrPng (sharp, for offline OCR) } ----
+// ---- Screen capture: returns { preview, ocrPng (sharp image for offline OCR) } ----
 async function captureScreen() {
   const { width, height } = screen.getPrimaryDisplay().size;
   const sf = screen.getPrimaryDisplay().scaleFactor || 1;
@@ -98,177 +83,26 @@ async function captureScreen() {
   });
   const img = sources[0].thumbnail;
   const sz = img.getSize();
-  // SPEED: Gemini gets a 1024px JPEG - plenty for a vision model, small upload
-  const k = Math.min(1, 1024 / Math.max(sz.width, sz.height));
-  const small = img.resize({ width: Math.round(sz.width * k), height: Math.round(sz.height * k) });
   return {
     preview: img.resize({ width: 400 }).toDataURL(),
-    base64: small.toJPEG(70).toString('base64'),
     // SPEED: OCR on max 1920px width - still sharp for text, much faster than full 2560px
     ocrPng: (sz.width > 1920 ? img.resize({ width: 1920, quality: 'best' }) : img).toPNG()
   };
 }
 
-// ---- The "brain": Gemini with timeouts, retries and backup models ----
-// If one model fails (down, rate-limited, slow) we retry, then try the next model.
-// If ALL cloud models fail and you've set up Ollama, it answers offline as a last resort.
-
-const RETRYABLE = new Set([408, 429, 500, 502, 503, 504]);
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-
-// One streaming call to one Gemini model. Throws an Error with .status / .partial on failure.
-async function callGemini(model, key, prompt, base64Jpeg, generationConfig, onChunk) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`;
-  const controller = new AbortController();
-  // Timeout: if no data arrives for 20s, give up on this attempt
-  let timer = setTimeout(() => controller.abort(), 20000);
-  const resetTimer = () => { clearTimeout(timer); timer = setTimeout(() => controller.abort(), 20000); };
-  let gotText = false;
-
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      signal: controller.signal,
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify({
-        contents: [{ parts: [
-          { inline_data: { mime_type: 'image/jpeg', data: base64Jpeg } },
-          { text: prompt }
-        ] }],
-        generationConfig
-      })
-    });
-
-    if (!res.ok) {
-      const text = await res.text();
-      let msg = `HTTP ${res.status}`;
-      try { msg = JSON.parse(text).error.message; } catch {}
-      const err = new Error(msg); err.status = res.status; throw err;
-    }
-
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      resetTimer();
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop();
-      for (const line of lines) {
-        if (!line.startsWith('data:')) continue;
-        try {
-          const json = JSON.parse(line.slice(5));
-          const parts = json.candidates?.[0]?.content?.parts || [];
-          const text = parts.filter(p => !p.thought).map(p => p.text || '').join('');
-          if (text) { gotText = true; onChunk(text); }
-        } catch { /* ignore partial/odd lines */ }
-      }
-    }
-    if (!gotText) { const err = new Error('empty answer'); err.status = 503; throw err; }
-  } catch (e) {
-    if (e.name === 'AbortError') { e = new Error('timed out (no reply for 20s)'); e.status = 408; }
-    if (e.status === undefined) e.status = 0;   // network error (offline, DNS, etc.)
-    e.partial = gotText;                         // did some of the answer already arrive?
-    throw e;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-// onChunk(text): answer text as it streams.  onNote(text): status lines like "retrying...".
-async function askGemini(base64Jpeg, onChunk, onNote = () => {}) {
-  const cfg = loadConfig();
-  const key = cfg.geminiApiKey;
-  const prompt = cfg.prompt || 'Briefly describe what is on this screen and help with any question or problem visible. Keep it short.';
-
-  if (!key || key.startsWith('PASTE')) throw new Error('No Gemini key set');
-
-  const primary = cfg.model || 'gemini-3.1-flash-lite';
-  const backups = cfg.fallbackModels || ['gemini-3.6-flash', 'gemini-3.5-flash'];
-  const models = [primary, ...backups.filter(m => m !== primary)];
-
-  const generationConfig = { maxOutputTokens: cfg.maxOutputTokens || 500 };
-  generationConfig.thinkingConfig = { thinkingLevel: cfg.thinkingLevel || 'minimal' };
-
-  const errors = [];
-  for (const model of models) {
-    for (let attempt = 1; attempt <= 2; attempt++) {
-      try {
-        await callGemini(model, key, prompt, base64Jpeg, generationConfig, onChunk);
-        if (model !== primary) logLine(`answered by backup model ${model}`);
-        return;
-      } catch (e) {
-        errors.push(`${model}: ${e.message}`);
-        logLine(`AI FAIL ${model} attempt ${attempt}: [${e.status}] ${e.message}`);
-        // Part of the answer already showed up -> don't restart from scratch, just say it was cut off
-        if (e.partial) { onChunk('\n\n[answer cut off - press Ctrl+H to try again]'); return; }
-        if (e.status === 400 || e.status === 401 || e.status === 403) {
-          // Bad/expired key: switching models won't help
-          if (/api key|permission|unauth/i.test(e.message)) throw new Error('API key problem: ' + e.message);
-          break; // model-specific 400 (e.g. bad model name) -> try next model
-        }
-        if (e.status === 404) break;                        // model doesn't exist -> next model
-        if (RETRYABLE.has(e.status) || e.status === 0) {    // temporary problem -> wait and retry once
-          if (attempt === 1) { onNote(`${model} busy, retrying...`); await sleep(1500); continue; }
-        }
-        break;
-      }
-    }
-    if (models.indexOf(model) < models.length - 1) onNote('Switching to backup model...');
-  }
-
-  const offline = errors.some(x => /fetch failed|ENOTFOUND|network/i.test(x));
-  throw new Error(offline
-    ? 'No internet connection. Check your Wi-Fi and press Ctrl+H again.'
-    : 'AI is unavailable right now (all models failed). Wait a minute and press Ctrl+H again.');
-}
-
-
-// ---- Router: decides offline (local model) vs online (Gemini) ----
-// aiMode in config.json: "auto" (default: offline first, Gemini as backup), "offline", "online"
+// ---- The "brain": 100% offline - OCR + local LLM (see local-ai.js). No internet, no API key. ----
 async function askAI(shot, onChunk, onNote = () => {}) {
-  const base64Jpeg = shot.base64;
   const cfg = loadConfig();
-  const mode = cfg.aiMode || 'auto';
-  const userData = app.getPath('userData');
   const prompt = cfg.prompt || 'Briefly describe what is on this screen and help with any question or problem visible. Keep it short.';
-  const haveLocal = localAI.isModelInstalled(userData, cfg);
-  const haveKey = hasRealKey();
-
-  const runLocal = (chunkFn = onChunk) => localAI.askLocal({
-    baseDir: __dirname, userDataDir: userData, cfg,
-    jpegBuffer: shot.ocrPng, prompt, onChunk: chunkFn, onNote
+  return localAI.askLocal({
+    baseDir: __dirname,
+    userDataDir: app.getPath('userData'),
+    cfg,
+    jpegBuffer: shot.ocrPng,
+    prompt,
+    onChunk,
+    onNote
   });
-
-  if (mode === 'offline') return runLocal();
-
-  if (mode === 'online') {
-    try { return await askGemini(base64Jpeg, onChunk, onNote); }
-    catch (e) {
-      if (!haveLocal) throw e;
-      logLine('Gemini failed, falling back to offline model: ' + e.message);
-      onNote('Online AI failed - answering offline...');
-      return runLocal();
-    }
-  }
-
-  // auto: offline first
-  if (haveLocal) {
-    let started = false; // did the offline answer already start showing?
-    const tracked = (t) => { started = true; onChunk(t); };
-    try { return await runLocal(tracked); }
-    catch (e) {
-      logLine('offline model failed: ' + e.message);
-      if (started || !haveKey) throw e;
-      onNote('Offline model failed - trying Gemini...');
-      return askGemini(base64Jpeg, onChunk, onNote);
-    }
-  }
-  if (haveKey) return askGemini(base64Jpeg, onChunk, onNote);
-  await sleep(400);
-  onChunk('No AI set up yet.\n- Offline: double-click download-model in the project folder\n- Online: run the app via run and paste a Gemini key');
 }
 
 // Cluely trick #3: global hotkeys work even when another app is focused
@@ -335,8 +169,6 @@ ipcMain.handle('get-info', (event) => {
   return {
     platform: process.platform,
     electron: process.versions.electron,
-    hasKey: hasRealKey(),
-    mode: loadConfig().aiMode || 'auto',
     offline: localAI.isModelInstalled(app.getPath('userData'), loadConfig())
   };
 });
