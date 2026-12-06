@@ -103,7 +103,8 @@ async function askAI(base64Jpeg, onChunk) {
 
   const generationConfig = { maxOutputTokens: cfg.maxOutputTokens || 500 };
   // SPEED: minimal "thinking" = the model answers right away instead of reasoning first
-  if (cfg.thinkingLevel) generationConfig.thinkingConfig = { thinkingLevel: cfg.thinkingLevel };
+  const thinking = cfg.thinkingLevel || 'minimal';
+  generationConfig.thinkingConfig = { thinkingLevel: thinking };
 
   const res = await fetch(url, {
     method: 'POST',

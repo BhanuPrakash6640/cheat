@@ -6,10 +6,36 @@
   "scripts": {
     "start": "electron .",
     "pack": "node pack.js",
-    "unpack": "node unpack.js"
+    "unpack": "node unpack.js",
+    "dist": "electron-builder --win zip"
   },
   "devDependencies": {
     "electron": "^33.0.0",
-    "@electron/asar": "^3.2.0"
+    "@electron/asar": "^3.2.0",
+    "electron-builder": "^25.1.8",
+    "@electron/fuses": "^1.8.0"
+  },
+  "productName": "mini-overlay",
+  "author": "BhanuPrakash6640",
+  "build": {
+    "appId": "com.bhanuprakash.minioverlay",
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer.js",
+      "index.html",
+      "package.json"
+    ],
+    "asar": true,
+    "afterPack": "./fuses.js",
+    "win": {
+      "target": [
+        "zip"
+      ],
+      "signAndEditExecutable": false
+    },
+    "directories": {
+      "output": "dist"
+    }
   }
 }

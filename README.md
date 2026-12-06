@@ -39,6 +39,20 @@ Ctrl+H ─▶ main.js (main process)
 
 Lesson: **anything shipped inside a desktop app is public.** Secrets belong on a server or in per-user storage.
 
+## Release build & hardening
+`npm run dist` builds a Windows release (`dist/mini-overlay-1.0.0-win.zip`) with electron-builder. A post-pack hook (`fuses.js`) flips Electron **fuses**, one-way switches baked into the `.exe`:
+
+| Fuse | Setting | Blocks |
+|---|---|---|
+| RunAsNode | off | `ELECTRON_RUN_AS_NODE` turning the app into a plain Node shell |
+| EnableNodeOptionsEnvironmentVariable | off | code injection via `NODE_OPTIONS` |
+| EnableNodeCliInspectArguments | off | attaching a debugger with `--inspect` |
+| EnableEmbeddedAsarIntegrityValidation | on | running a tampered `app.asar` |
+| OnlyLoadAppFromAsar | on | swapping in a loose `app/` folder |
+| GrantFileProtocolExtraPrivileges | off | extra powers for `file://` pages |
+
+REA `audit-release-exposure` on the final `.exe`: all four Electron fuse checks went from **unknown** to **not observed** (no weakness found). The one remaining low note is the `electron.exe.pdb` path string from Electron's own upstream build, which is harmless. The code inside `app.asar` is still readable (that's how Electron works); the fuses stop it from being **changed or run in unintended ways**.
+
 ## Performance tuning
 Answers were slow at first, so I:
 - switched to `gemini-3.1-flash-lite` with `thinkingLevel: minimal`
