@@ -71,6 +71,7 @@ screenshot (full res PNG)
 ```
 
 - **Model sizing:** a 4B model at 4-bit fits in 4GB of VRAM with a 4K context, so the whole model runs on the GPU.
+- **Measured on an RTX 3050 Laptop (4GB), Vulkan:** first token ~0.5s, **34–40 tokens/s**; OCR 0.8–2s depending on how much text is on screen; model warm-up ~9s in the background at app start.
 - **Warm start:** OCR and the model load in the background when the app starts, so the first `Ctrl+H` doesn't wait.
 - **GPU pinning:** on laptops with Intel + NVIDIA graphics, Vulkan split the model across both GPUs, so the slow iGPU held everything back. The app detects the dedicated GPU, sets llama.cpp's `GGML_VK_VISIBLE_DEVICES`, restarts once, and remembers the choice (`%APPDATA%\\mini-overlay\\gpu.json`).
 - **Speed:** CUDA is tried first (Vulkan/CPU as fallbacks; a failed CUDA check is remembered), OCR runs on at most 1920px, answers are capped at 350 tokens. Timing (first token, tokens/s) and the GPU used are logged to `app-log.txt`.
