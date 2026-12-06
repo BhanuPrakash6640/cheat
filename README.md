@@ -9,7 +9,9 @@ Press a hotkey, it screenshots your screen, sends it to Gemini, and streams the 
 ## Features
 - **Always-on-top transparent overlay**: frameless `BrowserWindow` with `alwaysOnTop`
 - **Hidden from screen capture**: `setContentProtection(true)` (Windows/macOS)
-- **Global hotkeys**: `Ctrl+H` screenshot + ask AI, `Ctrl+B` show/hide
+- **Global hotkeys**: `Ctrl+H` screenshot + ask AI, `Ctrl+B` show/hide, `Ctrl+Shift+Q` quit
+- **Tray icon** near the clock: Show / Hide / Quit
+- **Single instance**: launching it again just brings back the existing overlay
 - **Streaming AI answers**: Gemini `streamGenerateContent` over SSE, so words appear as they're generated
 - **Live timing**: shows time to first words and to the full answer
 - **Mock mode**: the full pipeline works with no API key

@@ -1,9 +1,10 @@
 // MAIN PROCESS: runs Node.js, controls windows + OS stuff
-const { app, BrowserWindow, globalShortcut, ipcMain, desktopCapturer, screen } = require('electron');
+const { app, BrowserWindow, globalShortcut, ipcMain, desktopCapturer, screen, Tray, Menu, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
 let win;
+let tray; // kept in a variable so it isn't garbage-collected (the icon would vanish)
 
 // ---- Simple log file next to the .exe (or project folder in dev) so problems are visible ----
 function logLine(msg) {
@@ -172,6 +173,12 @@ function registerShortcuts() {
     win.isVisible() ? win.hide() : win.show();
   });
 
+  // Ctrl/Cmd + Shift + Q -> quit the app completely
+  globalShortcut.register('CommandOrControl+Shift+Q', () => {
+    logLine('quit via Ctrl+Shift+Q');
+    app.quit();
+  });
+
   // Ctrl/Cmd + H -> screenshot -> AI -> answer in overlay  (the full Cluely flow)
   let busy = false;
   globalShortcut.register('CommandOrControl+H', async () => {
@@ -194,6 +201,24 @@ function registerShortcuts() {
       busy = false;
     }
   });
+}
+
+// ---- Icon near the clock (system tray) with Show / Hide / Quit ----
+function createTray() {
+  try {
+    const icon = nativeImage.createFromPath(path.join(__dirname, 'tray.png')).resize({ width: 16, height: 16 });
+    tray = new Tray(icon);
+    tray.setToolTip('mini-overlay  (Ctrl+B show/hide, Ctrl+Shift+Q quit)');
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: 'Show overlay', click: () => win.show() },
+      { label: 'Hide overlay', click: () => win.hide() },
+      { type: 'separator' },
+      { label: 'Quit mini-overlay', click: () => app.quit() }
+    ]));
+    tray.on('click', () => (win.isVisible() ? win.hide() : win.show()));
+  } catch (e) {
+    logLine('tray failed: ' + e.message);
+  }
 }
 
 // IPC: renderer -> main (page asks main process to do something)
@@ -223,6 +248,7 @@ if (!app.requestSingleInstanceLock()) {
     logLine(`app start (electron ${process.versions.electron}, packaged=${app.isPackaged})`);
     createWindow();
     registerShortcuts();
+    createTray();
   });
 }
 

@@ -24,7 +24,8 @@
       "preload.js",
       "renderer.js",
       "index.html",
-      "package.json"
+      "package.json",
+      "tray.png"
     ],
     "asar": true,
     "afterPack": "./fuses.js",
