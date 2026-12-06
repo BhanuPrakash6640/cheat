@@ -9,3 +9,7 @@ electron.zip
 # secrets - never commit
 .env
 gemini-key.txt
+
+# release builds (too big for git - use GitHub Releases)
+*.zip
+mini-overlay-1.0.0-win/
