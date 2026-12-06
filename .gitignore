@@ -18,3 +18,4 @@ debug-*.txt
 stop-log.txt
 __pycache__/
 *.pyc
+mini-overlay-offline-win/
