@@ -1,52 +1,74 @@
 // RENDERER: the web page. No Node access, no API key - only what preload exposed.
 const answerEl = document.getElementById('answer');
+const statusEl = document.getElementById('status');
 const timingEl = document.getElementById('timing');
+const shotWrap = document.getElementById('shotWrap');
+const shotEl = document.getElementById('shot');
 let firstMs = 0;
+let fullAnswer = '';
 
-let infoText = '';
+function setStatus(text, cls) {
+  statusEl.textContent = text;
+  statusEl.className = 'pill' + (cls ? ' ' + cls : '');
+}
+
 window.overlay.getInfo().then(i => {
-  infoText =
-    `AI: ${i.offline ? 'offline ' + i.modelName : 'model not installed - double-click download-model'}`;
-  document.getElementById('info').textContent = infoText + (i.offline ? (i.ready ? '  ·  ready ✓' : '  ·  warming up…') : '');
+  if (!i.offline) { setStatus('model not installed', 'warn'); return; }
+  setStatus(i.ready ? 'ready ✓' : 'warming up…', i.ready ? 'ok' : 'warn');
 });
 
-// Model + OCR finished loading and warming up -> safe to press Ctrl+H for a fast answer
-window.overlay.onReady(() => {
-  document.getElementById('info').textContent = infoText + '  ·  ready ✓';
-});
+window.overlay.onReady(() => setStatus('ready ✓', 'ok'));
+
+// Render streamed text safely: split on ``` fences into code blocks, **bold** inside prose.
+// Everything uses textContent, so model output can never inject HTML.
+function render(text) {
+  answerEl.textContent = '';
+  const parts = text.split('```');
+  parts.forEach((seg, i) => {
+    if (i % 2 === 1) {                       // inside a code fence
+      const nl = seg.indexOf('\n');
+      const body = nl >= 0 ? seg.slice(nl + 1) : seg;   // drop the "java" language line
+      const pre = document.createElement('pre');
+      pre.className = 'code';
+      pre.textContent = body.replace(/\s+$/, '');
+      answerEl.appendChild(pre);
+    } else if (seg.trim()) {                 // normal prose, with **bold**
+      const div = document.createElement('div');
+      div.className = 'prose';
+      seg.split('**').forEach((s, j) => {
+        if (j % 2 === 1) { const b = document.createElement('strong'); b.textContent = s; div.appendChild(b); }
+        else if (s) div.appendChild(document.createTextNode(s));
+      });
+      answerEl.appendChild(div);
+    }
+  });
+  answerEl.scrollTop = answerEl.scrollHeight;
+}
+
+function note(msg) {
+  answerEl.innerHTML = '';
+  const d = document.createElement('div');
+  d.className = 'prose hint';
+  d.textContent = msg;
+  answerEl.appendChild(d);
+}
 
 window.overlay.onScreenshot(dataUrl => {
-  document.getElementById('shot').src = dataUrl;
+  shotEl.src = dataUrl;
+  shotWrap.classList.add('show');
 });
 
-window.overlay.onStatus(() => {
-  answerEl.textContent = 'Thinking...';
-  answerEl.className = 'thinking';
-  timingEl.textContent = '';
-});
+window.overlay.onStatus(() => { fullAnswer = ''; note('Thinking…'); timingEl.textContent = ''; });
 
-window.overlay.onFirstWord(ms => {
-  firstMs = ms;
-  answerEl.textContent = '';     // clear "Thinking..." when the first words arrive
-  answerEl.className = '';
-});
+window.overlay.onFirstWord(ms => { firstMs = ms; fullAnswer = ''; });
 
-window.overlay.onChunk(text => {
-  answerEl.textContent += text;  // textContent, not innerHTML: never render AI output as HTML
-  answerEl.scrollTop = answerEl.scrollHeight;
-});
+window.overlay.onChunk(text => { fullAnswer += text; render(fullAnswer); });
 
 window.overlay.onDone(ms => {
-  timingEl.textContent = `first words: ${(firstMs / 1000).toFixed(1)}s | full answer: ${(ms / 1000).toFixed(1)}s`;
+  timingEl.textContent = `${(firstMs / 1000).toFixed(1)}s · ${(ms / 1000).toFixed(1)}s`;
 });
 
-window.overlay.onError(msg => {
-  answerEl.textContent = 'Error: ' + msg;
-  answerEl.className = '';
-});
+window.overlay.onError(msg => note('⚠ ' + msg));
 
-// Status notes from the safety net ("retrying...", "switching to backup model...")
-window.overlay.onNote(msg => {
-  if (answerEl.className === 'thinking') answerEl.textContent = msg;
-  timingEl.textContent = msg;
-});
+// Status notes from the loader ("warming up…", "trying CPU…")
+window.overlay.onNote(msg => { if (!fullAnswer) note(msg); timingEl.textContent = msg; });

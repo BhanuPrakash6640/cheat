@@ -4,34 +4,109 @@
   <meta charset="UTF-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'">
   <style>
-    html, body { margin: 0; background: transparent; font-family: system-ui, sans-serif; }
+    :root {
+      --bg: rgba(17, 19, 26, 0.92);
+      --border: rgba(255,255,255,0.08);
+      --text: #e7eaf1;
+      --muted: #868ea0;
+      --accent: #6ea8fe;
+      --ok: #34d399;
+      --warn: #fbbf24;
+      --code-bg: rgba(0,0,0,0.38);
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: transparent;
+      font-family: -apple-system, system-ui, "Segoe UI", sans-serif; color: var(--text);
+      -webkit-user-select: none; user-select: none; }
+
     .card {
-      margin: 8px; padding: 14px; border-radius: 14px;
-      background: rgba(20, 20, 28, 0.85); color: #eee;
-      max-height: 380px; display: flex; flex-direction: column;
-      -webkit-app-region: drag;
+      height: 100vh; display: flex; flex-direction: column;
+      background: var(--bg); border: 1px solid var(--border);
+      border-radius: 14px; overflow: hidden;
+      box-shadow: 0 12px 40px rgba(0,0,0,0.5);
+      backdrop-filter: blur(18px);
     }
-    h3 { margin: 0 0 6px; font-size: 15px; }
-    p  { margin: 3px 0; font-size: 12px; opacity: .8; }
-    .row { display: flex; gap: 10px; margin-top: 8px; min-height: 0; flex: 1; }
-    img { width: 120px; height: fit-content; border-radius: 6px; }
+
+    /* Header = drag handle */
+    .bar {
+      -webkit-app-region: drag; cursor: grab;
+      display: flex; align-items: center; gap: 8px;
+      padding: 9px 12px; border-bottom: 1px solid var(--border);
+      background: rgba(255,255,255,0.03);
+    }
+    .bar:active { cursor: grabbing; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); flex: none; }
+    .title { font-size: 13px; font-weight: 600; letter-spacing: .2px; }
+    .grip { margin-left: auto; color: var(--muted); font-size: 14px; letter-spacing: 1px; }
+    .pill {
+      font-size: 11px; padding: 2px 8px; border-radius: 999px;
+      background: rgba(255,255,255,0.06); color: var(--muted);
+      -webkit-app-region: no-drag;
+    }
+    .pill.ok   { color: var(--ok);   background: rgba(52,211,153,0.12); }
+    .pill.warn { color: var(--warn); background: rgba(251,191,36,0.12); }
+
+    .body { flex: 1; min-height: 0; display: flex; flex-direction: column;
+      padding: 12px; gap: 10px; overflow: hidden; }
+
+    #shotWrap { display: none; }
+    #shotWrap.show { display: block; }
+    #shot { width: 100%; max-height: 92px; object-fit: cover;
+      border-radius: 8px; border: 1px solid var(--border); opacity: .9; }
+
     #answer {
-      flex: 1; font-size: 13px; line-height: 1.4; white-space: pre-wrap;
-      overflow-y: auto; -webkit-app-region: no-drag; opacity: 1;
+      flex: 1; min-height: 0; overflow-y: auto;
+      -webkit-app-region: no-drag; -webkit-user-select: text; user-select: text;
+      font-size: 13.5px; line-height: 1.5;
     }
-    .thinking { opacity: .6; font-style: italic; }
+    #answer::-webkit-scrollbar { width: 8px; }
+    #answer::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.14); border-radius: 4px; }
+    .prose { white-space: pre-wrap; word-wrap: break-word; margin: 0 0 8px; }
+    .prose strong { color: #fff; font-weight: 600; }
+    pre.code {
+      margin: 0 0 10px; padding: 10px 12px; border-radius: 8px;
+      background: var(--code-bg); border: 1px solid var(--border);
+      font-family: "Cascadia Code", Consolas, "SF Mono", monospace;
+      font-size: 12.5px; line-height: 1.45; white-space: pre; overflow-x: auto;
+      -webkit-user-select: text; user-select: text;
+    }
+    .hint { color: var(--muted); font-style: italic; }
+    .empty { color: var(--muted); display: flex; align-items: center; justify-content: center;
+      height: 100%; text-align: center; font-size: 13px; }
+
+    .foot {
+      display: flex; align-items: center; gap: 10px;
+      padding: 7px 12px; border-top: 1px solid var(--border);
+      font-size: 11px; color: var(--muted); background: rgba(0,0,0,0.15);
+    }
+    .keys { display: flex; gap: 6px; flex-wrap: wrap; }
+    kbd { font-family: inherit; font-size: 10.5px; padding: 1px 6px; border-radius: 5px;
+      background: rgba(255,255,255,0.08); border: 1px solid var(--border); color: var(--text); }
+    #timing { margin-left: auto; white-space: nowrap; }
   </style>
 </head>
 <body>
   <div class="card">
-    <h3>mini-overlay</h3>
-    <p id="info">loading...</p>
-    <p>Ctrl+H: ask AI &nbsp;|&nbsp; Ctrl+B: show/hide &nbsp;|&nbsp; Ctrl+Shift+Q: quit</p>
-    <div class="row">
-      <img id="shot" alt="">
-      <div id="answer">Press Ctrl+H to try it.</div>
+    <div class="bar">
+      <span class="dot"></span>
+      <span class="title">mini-overlay</span>
+      <span id="status" class="pill">loading…</span>
+      <span class="grip">⠿</span>
     </div>
-    <p id="timing"></p>
+
+    <div class="body">
+      <div id="shotWrap"><img id="shot" alt=""></div>
+      <div id="answer"><div class="empty">Press&nbsp;<kbd>Ctrl</kbd>+<kbd>H</kbd>&nbsp;to read the screen and answer</div></div>
+    </div>
+
+    <div class="foot">
+      <div class="keys">
+        <span><kbd>Ctrl</kbd><kbd>H</kbd> ask</span>
+        <span><kbd>Ctrl</kbd><kbd>B</kbd> hide</span>
+        <span><kbd>Ctrl</kbd><kbd>⇧</kbd><kbd>Q</kbd> quit</span>
+      </div>
+      <span id="timing"></span>
+    </div>
   </div>
   <script src="renderer.js"></script>
 </body>

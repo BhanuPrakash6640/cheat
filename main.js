@@ -38,15 +38,18 @@ function isTrustedSender(event) {
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 460,
-    height: 420,
+    width: 440,
+    height: 500,
+    minWidth: 320,
+    minHeight: 240,
     x: 40,
     y: 40,
     frame: false,          // no title bar
     transparent: true,     // see-through background
+    hasShadow: false,      // we draw our own shadow (transparent window)
     alwaysOnTop: true,     // floats above every app  <-- Cluely trick #1
     skipTaskbar: true,     // hidden from taskbar
-    resizable: false,
+    resizable: true,       // drag the edges to resize
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'), // the only bridge to the page
       contextIsolation: true,
