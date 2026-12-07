@@ -55,6 +55,7 @@
   },
   "dependencies": {
     "node-llama-cpp": "^3.22.4",
-    "tesseract.js": "^7.0.0"
+    "tesseract.js": "^7.0.0",
+    "@huggingface/transformers": "^3.0.0"
   }
 }

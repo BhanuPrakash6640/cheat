@@ -3,6 +3,7 @@ const { app, BrowserWindow, globalShortcut, ipcMain, desktopCapturer, screen, Tr
 const path = require('path');
 const fs = require('fs');
 const localAI = require('./local-ai'); // offline OCR + local LLM
+const voiceStt = require('./voice-stt'); // offline Whisper speech-to-text
 
 let win;
 let tray; // kept in a variable so it isn't garbage-collected (the icon would vanish)
@@ -16,6 +17,7 @@ function logLine(msg) {
 }
 process.on('uncaughtException', (e) => logLine('CRASH: ' + (e.stack || e)));
 localAI.setLogger(logLine);
+voiceStt.setLogger(logLine);
 
 // ---- Config: optional settings in config.json (prompt, answer length, model path) ----
 function loadConfig() {
@@ -70,6 +72,10 @@ function createWindow() {
   win.webContents.on('console-message', (_e, level, message) => { if (level >= 2) logLine('PAGE ERROR: ' + message); });
   win.on('show', () => logLine('window shown'));
 
+  // Allow the page to use the microphone (voice input); deny everything else.
+  win.webContents.session.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'media'));
+  win.webContents.session.setPermissionCheckHandler((_wc, perm) => perm === 'media');
+
   win.loadFile('index.html');
   logLine('window created, loading page...');
 }
@@ -119,6 +125,11 @@ function registerShortcuts() {
   globalShortcut.register('CommandOrControl+Shift+Q', () => {
     logLine('quit via Ctrl+Shift+Q');
     app.quit();
+  });
+
+  // Ctrl/Cmd + Shift + V -> toggle voice input (start/stop recording)
+  globalShortcut.register('CommandOrControl+Shift+V', () => {
+    if (win && !win.isDestroyed()) win.webContents.send('voice-toggle');
   });
 
   // Ctrl/Cmd + H -> screenshot -> AI -> answer in overlay  (the full Cluely flow)
@@ -176,6 +187,33 @@ ipcMain.handle('get-info', (event) => {
     modelName: localAI.modelName(app.getPath('userData'), loadConfig()),
     ready: localAI.isReady()
   };
+});
+
+// Voice input: renderer sends 16kHz mono PCM -> transcribe offline -> answer with the local model.
+ipcMain.handle('voice-ask', async (event, audioBuf) => {
+  if (!event.senderFrame || !isTrustedSender(event) || event.sender !== win.webContents) {
+    throw new Error('Blocked IPC from untrusted sender');
+  }
+  const cfg = loadConfig();
+  const userData = app.getPath('userData');
+  try {
+    win.webContents.send('ai-status', 'thinking');
+    win.webContents.send('ai-note', 'Transcribing (offline)…');
+    const text = await voiceStt.transcribe(new Float32Array(audioBuf), userData, cfg);
+    win.webContents.send('voice-transcript', text);
+    logLine('voice heard: ' + JSON.stringify(text).slice(0, 160));
+    if (!text) { win.webContents.send('ai-error', "Didn't catch that — try again."); return; }
+    const t0 = Date.now(); let first = true;
+    await localAI.askLocalText({
+      userDataDir: userData, cfg, question: text,
+      onChunk: (c) => { if (first) { win.webContents.send('ai-first-word', Date.now() - t0); first = false; } win.webContents.send('ai-chunk', c); },
+      onNote: (n) => win.webContents.send('ai-note', n)
+    });
+    win.webContents.send('ai-done', Date.now() - t0);
+  } catch (e) {
+    logLine('voice-ask error: ' + (e.stack || e.message));
+    win.webContents.send('ai-error', e.message);
+  }
 });
 
 // GPU pinning for the packaged .exe: llama.cpp only sees env vars that exist when the process starts,

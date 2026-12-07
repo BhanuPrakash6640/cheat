@@ -45,6 +45,20 @@
     }
     .pill.ok   { color: var(--ok);   background: rgba(52,211,153,0.12); }
     .pill.warn { color: var(--warn); background: rgba(251,191,36,0.12); }
+    .mic {
+      -webkit-app-region: no-drag; cursor: pointer;
+      background: transparent; border: none; color: var(--muted);
+      font-size: 15px; line-height: 1; padding: 2px 4px; border-radius: 6px;
+    }
+    .mic:hover { color: var(--text); background: rgba(255,255,255,0.06); }
+    .mic.on { color: #fb7185; animation: pulse 1.1s ease-in-out infinite; }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .4; } }
+    .said {
+      display: none; margin: 0 0 8px; padding: 6px 10px; border-radius: 8px;
+      background: rgba(110,168,254,0.10); border: 1px solid rgba(110,168,254,0.2);
+      color: var(--text); font-size: 12.5px; font-style: italic;
+    }
+    .said.show { display: block; }
 
     .body { flex: 1; min-height: 0; display: flex; flex-direction: column;
       padding: 12px; gap: 10px; overflow: hidden; }
@@ -91,11 +105,13 @@
       <span class="dot"></span>
       <span class="title">mini-overlay</span>
       <span id="status" class="pill">loading…</span>
+      <button id="mic" class="mic" title="Voice input (Ctrl+Shift+V)">🎤</button>
       <span class="grip">⠿</span>
     </div>
 
     <div class="body">
       <div id="shotWrap"><img id="shot" alt=""></div>
+      <div id="said" class="said"></div>
       <div id="answer"><div class="empty">Press&nbsp;<kbd>Ctrl</kbd>+<kbd>H</kbd>&nbsp;to read the screen and answer</div></div>
     </div>
 
@@ -103,6 +119,7 @@
       <div class="keys">
         <span><kbd>Ctrl</kbd><kbd>H</kbd> ask</span>
         <span><kbd>Ctrl</kbd><kbd>B</kbd> hide</span>
+        <span><kbd>Ctrl</kbd><kbd>⇧</kbd><kbd>V</kbd> voice</span>
         <span><kbd>Ctrl</kbd><kbd>⇧</kbd><kbd>Q</kbd> quit</span>
       </div>
       <span id="timing"></span>

@@ -4,6 +4,8 @@ const statusEl = document.getElementById('status');
 const timingEl = document.getElementById('timing');
 const shotWrap = document.getElementById('shotWrap');
 const shotEl = document.getElementById('shot');
+const saidEl = document.getElementById('said');
+const micBtn = document.getElementById('mic');
 let firstMs = 0;
 let fullAnswer = '';
 
@@ -72,3 +74,65 @@ window.overlay.onError(msg => note('⚠ ' + msg));
 
 // Status notes from the loader ("warming up…", "trying CPU…")
 window.overlay.onNote(msg => { if (!fullAnswer) note(msg); timingEl.textContent = msg; });
+
+
+// ===================== Voice input (offline) =====================
+// Record mic -> downsample to 16kHz mono -> send PCM to main (Whisper) -> answer.
+let recording = false, mediaRec = null, audioChunks = [], micStream = null;
+
+function setRecordingUI(on) {
+  recording = on;
+  micBtn.classList.toggle('on', on);
+  if (on) { saidEl.classList.remove('show'); setStatus('listening… (click 🎤 to stop)', 'warn'); }
+}
+
+async function startRecording() {
+  if (recording) return;
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (e) {
+    note('⚠ Microphone blocked: ' + e.message + '  (allow mic for desktop apps in Windows Settings → Privacy → Microphone)');
+    return;
+  }
+  audioChunks = [];
+  mediaRec = new MediaRecorder(micStream);
+  mediaRec.ondataavailable = e => { if (e.data && e.data.size) audioChunks.push(e.data); };
+  mediaRec.onstop = handleRecordingStop;
+  mediaRec.start();
+  setRecordingUI(true);
+}
+
+function stopRecording() {
+  if (!recording) return;
+  setRecordingUI(false);
+  try { mediaRec.stop(); } catch {}
+}
+
+async function handleRecordingStop() {
+  try { micStream.getTracks().forEach(t => t.stop()); } catch {}
+  const blob = new Blob(audioChunks, { type: (audioChunks[0] && audioChunks[0].type) || 'audio/webm' });
+  if (blob.size < 1200) { note('⚠ No audio captured — try holding the mic on a bit longer.'); return; }
+  note('Transcribing…');
+  try {
+    const buf = await blob.arrayBuffer();
+    const ctx = new AudioContext();
+    const decoded = await ctx.decodeAudioData(buf);
+    // resample to 16kHz mono (what Whisper expects)
+    const off = new OfflineAudioContext(1, Math.ceil(decoded.duration * 16000), 16000);
+    const src = off.createBufferSource();
+    src.buffer = decoded; src.connect(off.destination); src.start();
+    const rendered = await off.startRendering();
+    const ch = rendered.getChannelData(0);
+    const pcm = new Float32Array(ch.length); pcm.set(ch);   // own ArrayBuffer to transfer
+    ctx.close();
+    await window.overlay.voiceAsk(pcm.buffer);
+  } catch (e) {
+    note('⚠ ' + e.message);
+  }
+}
+
+micBtn.addEventListener('click', () => recording ? stopRecording() : startRecording());
+window.overlay.onVoiceToggle(() => recording ? stopRecording() : startRecording());
+window.overlay.onVoiceTranscript(t => {
+  if (t) { saidEl.textContent = '🗣 ' + t; saidEl.classList.add('show'); }
+});

@@ -215,9 +215,29 @@ async function askLocal({ baseDir, userDataDir, cfg, jpegBuffer, prompt, onChunk
   log(`LLM: first token ${firstMs}ms, ${chunks} chunks in ${total.toFixed(1)}s (~${(chunks / Math.max(total - firstMs / 1000, 0.01)).toFixed(1)} tok/s)`);
 }
 
+// Answer a typed/spoken question directly (no screenshot/OCR) - used by voice input.
+async function askLocalText({ userDataDir, cfg, question, onChunk, onNote = () => {} }) {
+  if (!isModelInstalled(userDataDir, cfg)) {
+    throw new Error('Offline model not installed. Double-click download-model in the project folder.');
+  }
+  if (!llm) onNote('Warming up the offline model (only right after start)...');
+  const { session } = await loadModel(userDataDir, cfg);
+  session.resetChatHistory();
+  onNote('Thinking offline...');
+  const g0 = Date.now();
+  let firstMs = 0, chunks = 0;
+  await session.prompt(question, {
+    maxTokens: cfg.localMaxTokens || 350,
+    temperature: 0.3,
+    budgets: { thoughtTokens: 0 },
+    onTextChunk: (t) => { if (!chunks++) firstMs = Date.now() - g0; onChunk(t); }
+  });
+  log(`LLM(voice): first token ${firstMs}ms, ${chunks} chunks in ${((Date.now() - g0) / 1000).toFixed(1)}s`);
+}
+
 async function shutdown() {
   try { if (ocrWorker) await ocrWorker.terminate(); } catch {}
   try { if (llm) await llm.model.dispose(); } catch {}
 }
 
-module.exports = { askLocal, preload, isReady, isModelInstalled, modelPath, modelName, setLogger, shutdown, MODEL_FILE, ocr };
+module.exports = { askLocal, askLocalText, preload, isReady, isModelInstalled, modelPath, modelName, setLogger, shutdown, MODEL_FILE, ocr };

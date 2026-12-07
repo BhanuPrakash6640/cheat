@@ -33,10 +33,13 @@ echo Electron fixed!
 
 :start
 echo.
-if not exist "node_modules\node-llama-cpp" (
-  echo Installing offline AI packages - first time only, about 400 MB...
-  call npm install
-)
+if not exist "node_modules\node-llama-cpp" goto npminstall
+if not exist "node_modules\@huggingface\transformers" goto npminstall
+goto deps_ok
+:npminstall
+echo Installing offline AI packages (LLM + voice) - first time only...
+call npm install
+:deps_ok
 :launch
 rem GPU pinning: llama.cpp reads this only at process start, so set it BEFORE launching (saved by the app in gpu.json)
 for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "try { $g = Get-Content -Raw $env:APPDATA\mini-overlay\gpu.json | ConvertFrom-Json; if ($g.vkDevice -ne $null -and -not $g.pinFailed) { $g.vkDevice } } catch {}"`) do set "GGML_VK_VISIBLE_DEVICES=%%i"
