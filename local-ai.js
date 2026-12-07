@@ -122,11 +122,33 @@ async function loadModel(userDataDir, cfg = {}) {
       log(`device ${gpuCfg.vkDevice} is not the dedicated GPU (${names.join(', ')}) - resetting GPU choice`);
       delete gpuCfg.vkDevice; saveGpu();
     }
-    const model = await llama.loadModel({
-      modelPath: modelPath(userDataDir, cfg),
-      gpuLayers: 'auto'                                            // as many layers as fit in VRAM
-    });
-    const context = await model.createContext({ contextSize: { max: cfg.localContextSize || 4096 } });
+    // ---- VRAM-robust load: on a 4GB GPU the model + KV cache barely fit, so if another app
+    // (browser, game) is using VRAM, "all layers on GPU" fails. Step down until something loads. ----
+    const mPath = modelPath(userDataDir, cfg);
+    const ladder = [
+      { gpuLayers: 'auto', ctx: cfg.localContextSize || 4096 },
+      { gpuLayers: 24, ctx: 2048 },   // leave headroom for the KV cache
+      { gpuLayers: 16, ctx: 2048 },
+      { gpuLayers: 8,  ctx: 1536 },
+      { gpuLayers: 0,  ctx: 2048 }    // pure CPU - slow but always works
+    ];
+    let model, context;
+    for (let i = 0; i < ladder.length; i++) {
+      const step = ladder[i];
+      try {
+        model = await llama.loadModel({ modelPath: mPath, gpuLayers: step.gpuLayers });
+        context = await model.createContext({ contextSize: { max: step.ctx } });
+        if (i > 0) log(`loaded on step ${i}: ${step.gpuLayers} GPU layers, ctx ${step.ctx}`);
+        break;
+      } catch (e) {
+        const vram = /vram|out of memory|too large|cudaMalloc|ggml_vk|allocat/i.test(e.message);
+        log(`load step ${i} (gpuLayers ${step.gpuLayers}, ctx ${step.ctx}) failed: ${e.message}`);
+        try { if (context) await context.dispose(); } catch {}
+        try { if (model) await model.dispose(); } catch {}
+        model = context = undefined;
+        if (!vram || i === ladder.length - 1) throw e; // not a memory problem, or we're out of fallbacks
+      }
+    }
     const session = new LlamaChatSession({
       contextSequence: context.getSequence(),
       // MUST match SYSTEM_PROMPT in training/build_dataset.py (the fine-tuned model was trained on it)
